@@ -12,15 +12,17 @@ public static class SecTickerJsonParser {
         Dictionary<string, string> exchangeByTicker) {
         var results = new List<SecTickerMapping>();
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        // The entry's position in the file is its rank: the SEC lists a company's primary listing first.
+        int rank = 0;
         if (doc.RootElement.ValueKind == JsonValueKind.Object) {
             foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
-                TryAddMapping(prop.Value, exchangeByCik, exchangeByTicker, results);
+                TryAddMapping(prop.Value, rank++, exchangeByCik, exchangeByTicker, results);
         } else if (doc.RootElement.ValueKind == JsonValueKind.Array) {
             foreach (JsonElement element in doc.RootElement.EnumerateArray())
-                TryAddMapping(element, exchangeByCik, exchangeByTicker, results);
+                TryAddMapping(element, rank++, exchangeByCik, exchangeByTicker, results);
         } else if (TryGetArrayProperty(doc.RootElement, "data", out JsonElement dataArray)) {
             foreach (JsonElement element in dataArray.EnumerateArray())
-                TryAddMapping(element, exchangeByCik, exchangeByTicker, results);
+                TryAddMapping(element, rank++, exchangeByCik, exchangeByTicker, results);
         }
         return results;
     }
@@ -47,6 +49,7 @@ public static class SecTickerJsonParser {
 
     private static void TryAddMapping(
         JsonElement element,
+        int rank,
         Dictionary<ulong, string> exchangeByCik,
         Dictionary<string, string> exchangeByTicker,
         List<SecTickerMapping> results) {
@@ -71,7 +74,7 @@ public static class SecTickerJsonParser {
         if (TryGetString(element, out string? rawTitle, "title") && !string.IsNullOrWhiteSpace(rawTitle))
             title = rawTitle.Trim();
 
-        results.Add(new SecTickerMapping(cik, ticker, exchange, title));
+        results.Add(new SecTickerMapping(cik, ticker, exchange, title, rank));
     }
 
     private static void TryAddExchangeMapping(
@@ -237,4 +240,4 @@ public static class SecTickerJsonParser {
 }
 
 /// <param name="Title">The SEC's current company name for the CIK (company_tickers.json "title").</param>
-public record SecTickerMapping(ulong Cik, string Ticker, string? Exchange, string? Title = null);
+public record SecTickerMapping(ulong Cik, string Ticker, string? Exchange, string? Title = null, int? Rank = null);

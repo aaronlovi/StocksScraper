@@ -428,31 +428,12 @@ public class MoatScoringService {
         Result<IReadOnlyCollection<CompanyTicker>> tickersResult =
             await _dbmService.GetCompanyTickersByCompanyId(companyId, ct);
 
-        string? firstTicker = null;
-        if (tickersResult.IsSuccess && tickersResult.Value is not null) {
-            foreach (CompanyTicker t in tickersResult.Value) {
-                firstTicker = t.Ticker;
-                break;
-            }
-        }
-
-        // 4. Get latest price
-        decimal? pricePerShare = null;
-        DateOnly? priceDate = null;
-        if (firstTicker is not null) {
-            Result<IReadOnlyCollection<PriceRow>> pricesResult =
-                await _dbmService.GetPricesByTicker(firstTicker, ct);
-            if (pricesResult.IsSuccess && pricesResult.Value is not null) {
-                DateOnly maxDate = DateOnly.MinValue;
-                foreach (PriceRow price in pricesResult.Value) {
-                    if (price.PriceDate > maxDate) {
-                        maxDate = price.PriceDate;
-                        pricePerShare = price.Close;
-                        priceDate = price.PriceDate;
-                    }
-                }
-            }
-        }
+        // 4. Latest price of the first ticker in SEC rank order that has prices (H5)
+        IReadOnlyCollection<CompanyTicker> companyTickers =
+            tickersResult.IsSuccess && tickersResult.Value is not null ? tickersResult.Value : [];
+        LatestPrice? latestPrice = await ScoringService.LoadLatestPrice(_dbmService, companyTickers, ct);
+        decimal? pricePerShare = latestPrice?.Close;
+        DateOnly? priceDate = latestPrice?.PriceDate;
 
         // 5. Group and partition raw data
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(dataResult.Value);
@@ -582,17 +563,14 @@ public class MoatScoringService {
 
         Dictionary<ulong, string> companyNameLookup = ScoringService.BuildCompanyNameLookup(namesResult.Value, tickersResult.Value);
 
-        var tickerByCompany = new Dictionary<ulong, CompanyTicker>();
-        foreach (CompanyTicker ct2 in tickersResult.Value) {
-            if (!tickerByCompany.ContainsKey(ct2.CompanyId))
-                tickerByCompany[ct2.CompanyId] = ct2;
-        }
-
         var priceByTicker = new Dictionary<string, LatestPrice>(StringComparer.OrdinalIgnoreCase);
         foreach (LatestPrice lp in pricesResult.Value) {
             if (!priceByTicker.ContainsKey(lp.Ticker))
                 priceByTicker[lp.Ticker] = lp;
         }
+
+        Dictionary<ulong, CompanyTicker> tickerByCompany =
+            ScoringService.SelectTickerByCompany(tickersResult.Value, priceByTicker);
 
         // 6. Group batch scoring data by company_id
         var dataByCompany = new Dictionary<ulong, List<ScoringConceptValue>>();

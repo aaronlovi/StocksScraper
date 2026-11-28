@@ -108,6 +108,28 @@ public class BatchMoatScoringServiceTests {
     }
 
     [Fact]
+    public async Task ComputeAllMoatScores_UsesPrimaryRankedTicker() {
+        // H5: JPM (SEC rank 11) over its note AMJB (rank 9292).
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 19617, "JPMorgan Chase", "AMJB", "NYSE", 8);
+        await _dbm.BulkInsertCompanyTickers([
+            new CompanyTicker(1, "AMJB", "NYSE", null, 9292),
+            new CompanyTicker(1, "JPM", "NYSE", null, 11),
+        ], _ct);
+        await SeedPrices("AMJB", "NYSE", 32m);
+        await SeedPrices("JPM", "NYSE", 300m);
+
+        var service = new MoatScoringService(_dbm);
+        Result<IReadOnlyCollection<CompanyMoatScoreSummary>> batch = await service.ComputeAllMoatScores(_ct);
+        Result<MoatScoringResult> single = await service.ComputeScore(1, _ct);
+
+        CompanyMoatScoreSummary score = Assert.Single(batch.Value!);
+        Assert.Equal("JPM", score.Ticker);
+        Assert.Equal(300m, score.PricePerShare);
+        Assert.Equal(300m, single.Value!.PricePerShare);
+    }
+
+    [Fact]
     public async Task ComputeAllMoatScores_SingleCompany_ReturnsScore() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithMoatData(1, 320193, "Apple Inc", "AAPL", "NASDAQ", 8);

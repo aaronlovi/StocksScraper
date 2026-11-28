@@ -7,9 +7,10 @@ namespace Stocks.Persistence.Database.Statements;
 
 internal sealed class BulkInsertCompanyTickersStmt : NonQueryBatchedDbStmtBase {
     private const string sql = @"
-INSERT INTO company_tickers (company_id, ticker, exchange, title)
-VALUES (@company_id, @ticker, @exchange, @title)
-ON CONFLICT (company_id, ticker) DO UPDATE SET exchange = EXCLUDED.exchange, title = EXCLUDED.title;
+INSERT INTO company_tickers (company_id, ticker, exchange, title, sec_rank)
+VALUES (@company_id, @ticker, @exchange, @title, @sec_rank)
+ON CONFLICT (company_id, ticker) DO UPDATE SET exchange = EXCLUDED.exchange, title = EXCLUDED.title,
+    sec_rank = EXCLUDED.sec_rank;
 ";
 
     public BulkInsertCompanyTickersStmt(IReadOnlyCollection<CompanyTicker> tickers)
@@ -24,6 +25,9 @@ ON CONFLICT (company_id, ticker) DO UPDATE SET exchange = EXCLUDED.exchange, tit
                 exchangeParam,
                 new NpgsqlParameter("title", NpgsqlDbType.Varchar) {
                     Value = ticker.Title is not null ? ticker.Title : System.DBNull.Value
+                },
+                new NpgsqlParameter("sec_rank", NpgsqlDbType.Integer) {
+                    Value = ticker.SecRank.HasValue ? ticker.SecRank.Value : System.DBNull.Value
                 }
             ]);
         }

@@ -135,9 +135,13 @@ public sealed class DbmInMemoryData {
         }
     }
 
+    // Same order as the SQL: company, then SEC rank (unranked last), then ticker.
     public IReadOnlyCollection<CompanyTicker> GetAllCompanyTickers() {
+        List<CompanyTicker> results;
         lock (_mutex)
-            return [.. _companyTickers];
+            results = [.. _companyTickers];
+        results.Sort(CompareTickers);
+        return results;
     }
 
     public IReadOnlyCollection<CompanyTicker> GetCompanyTickersByCompanyId(ulong companyId) {
@@ -148,7 +152,19 @@ public sealed class DbmInMemoryData {
                     results.Add(ticker);
             }
         }
+        results.Sort(CompareTickers);
         return results;
+    }
+
+    private static int CompareTickers(CompanyTicker a, CompanyTicker b) {
+        int byCompany = a.CompanyId.CompareTo(b.CompanyId);
+        if (byCompany != 0)
+            return byCompany;
+        if (a.SecRank.HasValue != b.SecRank.HasValue)
+            return a.SecRank.HasValue ? -1 : 1;
+        if (a.SecRank.HasValue && a.SecRank.Value != b.SecRank!.Value)
+            return a.SecRank.Value.CompareTo(b.SecRank.Value);
+        return string.CompareOrdinal(a.Ticker, b.Ticker);
     }
 
     // Submissions

@@ -6,10 +6,11 @@ namespace Stocks.Persistence.Database.Statements;
 
 internal sealed class GetCompanyTickersByCompanyIdStmt : QueryDbStmtBase {
     private const string sql = @"
-SELECT company_id, ticker, exchange, title
+SELECT company_id, ticker, exchange, title, sec_rank
 FROM company_tickers
 WHERE company_id = @company_id
-ORDER BY ticker;
+-- The SEC lists a company's primary listing first (sec_rank); unranked rows sort last.
+ORDER BY sec_rank NULLS LAST, ticker;
 ";
 
     private readonly ulong _companyId;
@@ -19,6 +20,7 @@ ORDER BY ticker;
     private static int _tickerIndex = -1;
     private static int _exchangeIndex = -1;
     private static int _titleIndex = -1;
+    private static int _secRankIndex = -1;
 
     public GetCompanyTickersByCompanyIdStmt(ulong companyId)
         : base(sql, nameof(GetCompanyTickersByCompanyIdStmt)) {
@@ -38,6 +40,7 @@ ORDER BY ticker;
         _tickerIndex = reader.GetOrdinal("ticker");
         _exchangeIndex = reader.GetOrdinal("exchange");
         _titleIndex = reader.GetOrdinal("title");
+        _secRankIndex = reader.GetOrdinal("sec_rank");
     }
 
     protected override void ClearResults() => _tickers.Clear();
@@ -51,7 +54,8 @@ ORDER BY ticker;
             (ulong)reader.GetInt64(_companyIdIndex),
             reader.GetString(_tickerIndex),
             exchange,
-            reader.IsDBNull(_titleIndex) ? null : reader.GetString(_titleIndex));
+            reader.IsDBNull(_titleIndex) ? null : reader.GetString(_titleIndex),
+            reader.IsDBNull(_secRankIndex) ? null : reader.GetInt32(_secRankIndex));
         _tickers.Add(ticker);
         return true;
     }

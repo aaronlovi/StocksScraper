@@ -95,6 +95,49 @@ public class BatchScoringServiceTests {
     }
 
     [Fact]
+    public async Task ComputeAllScores_UsesPrimaryRankedTicker_NotAlphabeticalFirst() {
+        // H5: JPM (SEC rank 11) over its note AMJB (rank 9292), both priced.
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 19617, "JPMorgan Chase", "AMJB", "NYSE", 3);
+        await _dbm.BulkInsertCompanyTickers([
+            new CompanyTicker(1, "AMJB", "NYSE", null, 9292),
+            new CompanyTicker(1, "JPM", "NYSE", null, 11),
+        ], _ct);
+        await SeedPrices("AMJB", 32m);
+        await SeedPrices("JPM", 300m);
+
+        var service = new ScoringService(_dbm);
+        Result<IReadOnlyCollection<CompanyScoreSummary>> batch = await service.ComputeAllScores(_ct);
+        Result<ScoringResult> single = await service.ComputeScore(1, _ct);
+
+        CompanyScoreSummary score = Assert.Single(batch.Value!);
+        Assert.Equal("JPM", score.Ticker);
+        Assert.Equal(300m, score.PricePerShare);
+        Assert.Equal(300m, single.Value!.PricePerShare);
+    }
+
+    [Fact]
+    public async Task ComputeAllScores_SkipsPrimaryTickerWithoutPrice() {
+        // H5: SEC lists TDSPRV (no prices) before TDS.
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 1051512, "Telephone & Data Systems", "TDS", "NYSE", 3);
+        await _dbm.BulkInsertCompanyTickers([
+            new CompanyTicker(1, "TDSPRV", "NYSE", null, 6978),
+            new CompanyTicker(1, "TDS", "NYSE", null, 7702),
+        ], _ct);
+        await SeedPrices("TDS", 40m);
+
+        var service = new ScoringService(_dbm);
+        Result<IReadOnlyCollection<CompanyScoreSummary>> batch = await service.ComputeAllScores(_ct);
+        Result<ScoringResult> single = await service.ComputeScore(1, _ct);
+
+        CompanyScoreSummary score = Assert.Single(batch.Value!);
+        Assert.Equal("TDS", score.Ticker);
+        Assert.Equal(40m, score.PricePerShare);
+        Assert.Equal(40m, single.Value!.PricePerShare);
+    }
+
+    [Fact]
     public async Task ComputeAllScores_ReturnsCorrectNumberOfResults() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithScoringData(1, 320193, "Apple Inc", "AAPL", "NASDAQ", 5);

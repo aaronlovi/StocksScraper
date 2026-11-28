@@ -1,10 +1,11 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 import { StatementTreeNode } from '../../../core/services/api.service';
 
 @Component({
   selector: 'app-tree-table',
   standalone: true,
   templateUrl: './tree-table.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./tree-table.component.css']
 })
 export class TreeTableComponent {

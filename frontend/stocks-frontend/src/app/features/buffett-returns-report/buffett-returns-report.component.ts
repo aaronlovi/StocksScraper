@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
+import { Component, OnInit, signal, computed, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -44,6 +44,7 @@ const SCORE_PRESETS: ScorePreset[] = [
   standalone: true,
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, PaginationComponent, CsvExportButtonComponent],
   templateUrl: './buffett-returns-report.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: [
     './buffett-returns-report.component.css',
     '../../shared/styles/report-table.css',

@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CompanyDetail } from '../../../core/services/api.service';
 
@@ -13,6 +13,7 @@ export interface CompanyHeaderLink {
   standalone: true,
   imports: [RouterLink],
   templateUrl: './company-header.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./company-header.component.css']
 })
 export class CompanyHeaderComponent {

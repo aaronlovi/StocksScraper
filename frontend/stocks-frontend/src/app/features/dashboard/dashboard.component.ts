@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { ApiService, DashboardStats } from '../../core/services/api.service';
 
@@ -7,6 +7,7 @@ import { ApiService, DashboardStats } from '../../core/services/api.service';
   standalone: true,
   imports: [DecimalPipe],
   templateUrl: './dashboard.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./dashboard.component.css']
 })
 export class DashboardComponent implements OnInit {

@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
+import { Component, OnInit, signal, computed, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -31,6 +31,7 @@ export interface BacktestChart {
   standalone: true,
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, CsvExportButtonComponent],
   templateUrl: './graham-backtest-report.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: [
     './graham-backtest-report.component.css',
     '../../shared/styles/report-table.css',

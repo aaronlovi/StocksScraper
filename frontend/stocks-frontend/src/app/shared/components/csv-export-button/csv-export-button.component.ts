@@ -1,10 +1,11 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { CsvColumn, autoColumns, toCsv } from '../../csv.utils';
 
 @Component({
   selector: 'app-csv-export-button',
   standalone: true,
   templateUrl: './csv-export-button.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./csv-export-button.component.css']
 })
 export class CsvExportButtonComponent {

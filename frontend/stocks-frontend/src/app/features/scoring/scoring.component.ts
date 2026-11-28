@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, signal } from '@angular/core';
+import { Component, OnInit, computed, signal, ChangeDetectionStrategy } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute } from '@angular/router';
 import { DecimalPipe } from '@angular/common';
@@ -19,6 +19,7 @@ import { CompanyHeaderComponent, CompanyHeaderLink } from '../../shared/componen
   standalone: true,
   imports: [DecimalPipe, SparklineChartComponent, BreadcrumbComponent, CompanyHeaderComponent],
   templateUrl: './scoring.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./scoring.component.css', '../../shared/styles/info-tooltip.css']
 })
 export class ScoringComponent implements OnInit {

@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, signal } from '@angular/core';
+import { Component, OnInit, computed, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -34,6 +34,7 @@ export function parseTickers(input: string): string[] {
   standalone: true,
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, CsvExportButtonComponent],
   templateUrl: './portfolio-advisor.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: [
     './portfolio-advisor.component.css',
     '../../shared/styles/report-table.css'

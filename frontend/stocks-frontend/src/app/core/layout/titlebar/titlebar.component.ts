@@ -1,4 +1,4 @@
-import { Component, output, signal, OnDestroy } from '@angular/core';
+import { Component, output, signal, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { Subject, Subscription } from 'rxjs';
@@ -10,6 +10,7 @@ import { ApiService, TypeaheadResult } from '../../services/api.service';
   standalone: true,
   imports: [FormsModule],
   templateUrl: './titlebar.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./titlebar.component.css']
 })
 export class TitlebarComponent implements OnDestroy {

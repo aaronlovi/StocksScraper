@@ -1,4 +1,4 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
+import { Component, OnInit, signal, computed, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -30,6 +30,7 @@ import { SortState } from '../../shared/sort.utils';
   standalone: true,
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, PaginationComponent, CsvExportButtonComponent],
   templateUrl: './graham-snapshot-report.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: [
     './graham-snapshot-report.component.css',
     '../../shared/styles/report-table.css',

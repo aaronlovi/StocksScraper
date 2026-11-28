@@ -31,7 +31,7 @@ src/app/
 └── styles.scss        # Global styles (base table, links, form inputs, utility classes)
 ```
 
-- **Angular 21** with standalone components (no NgModules).
+- **Angular 22** with standalone components (no NgModules), zoneless. Components keep `ChangeDetectionStrategy.Eager` (the pre-22 default, set by `ng update`). Node 24.22.3 (`.tool-versions`).
 - **Vitest** for unit tests via `@angular/build:unit-test`.
 
 ## Coding Standards

@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService, CompanySearchResult, PaginationResponse } from '../../core/services/api.service';
@@ -9,6 +9,7 @@ import { PaginationComponent } from '../../shared/components/pagination/paginati
   standalone: true,
   imports: [FormsModule, RouterLink, PaginationComponent],
   templateUrl: './search.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./search.component.css']
 })
 export class SearchComponent implements OnInit {

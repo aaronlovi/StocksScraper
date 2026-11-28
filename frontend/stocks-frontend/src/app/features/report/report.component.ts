@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -18,6 +18,7 @@ interface RoleOption {
   standalone: true,
   imports: [FormsModule, TreeTableComponent, BreadcrumbComponent, CompanyHeaderComponent],
   templateUrl: './report.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./report.component.css']
 })
 export class ReportComponent implements OnInit {

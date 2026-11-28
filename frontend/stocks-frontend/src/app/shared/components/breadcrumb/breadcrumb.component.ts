@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+import { Component, input, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 export interface BreadcrumbSegment {
@@ -11,6 +11,7 @@ export interface BreadcrumbSegment {
   standalone: true,
   imports: [RouterLink],
   templateUrl: './breadcrumb.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./breadcrumb.component.css']
 })
 export class BreadcrumbComponent {

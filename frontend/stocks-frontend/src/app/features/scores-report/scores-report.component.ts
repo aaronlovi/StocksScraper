@@ -1,4 +1,4 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import {
@@ -24,6 +24,7 @@ import { SortState } from '../../shared/sort.utils';
   standalone: true,
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, PaginationComponent, CsvExportButtonComponent],
   templateUrl: './scores-report.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['../../shared/styles/report-table.css']
 })
 export class ScoresReportComponent implements OnInit {

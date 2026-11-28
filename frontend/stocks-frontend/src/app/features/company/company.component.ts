@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, signal } from '@angular/core';
+import { Component, OnInit, computed, signal, ChangeDetectionStrategy } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
@@ -14,6 +14,7 @@ import { CompanyHeaderComponent, CompanyHeaderLink } from '../../shared/componen
   standalone: true,
   imports: [RouterLink, CompanyHeaderComponent],
   templateUrl: './company.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./company.component.css']
 })
 export class CompanyComponent implements OnInit {

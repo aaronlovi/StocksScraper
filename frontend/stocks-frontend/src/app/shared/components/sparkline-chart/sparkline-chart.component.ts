@@ -1,4 +1,4 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, input, ChangeDetectionStrategy } from '@angular/core';
 import { SparklineData } from '../../sparkline.utils';
 
 function pctChange(start: number, end: number): string {
@@ -18,6 +18,7 @@ function pctClass(start: number, end: number): string {
   selector: 'app-sparkline-chart',
   standalone: true,
   templateUrl: './sparkline-chart.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./sparkline-chart.component.css', '../../styles/info-tooltip.css']
 })
 export class SparklineChartComponent {

@@ -83,6 +83,15 @@ public class ScoringService {
         "RepaymentsOfOtherLongTermDebt",
         "RepaymentsOfLongTermLinesOfCredit",
         "RepaymentsOfRelatedPartyDebt",
+        // Cash flow — combined debt tags (E16): repayment totals that include finance-lease
+        // principal, debt proceeds net of issuance costs, and net debt flows
+        "RepaymentsOfLongTermDebtAndCapitalSecurities",
+        "RepaymentsOfDebtAndCapitalLeaseObligations",
+        "ProceedsFromDebtNetOfIssuanceCosts",
+        "ProceedsFromRepaymentsOfDebt",
+        // Finance-lease principal: only to take it out of the combined repayment totals
+        "FinanceLeasePrincipalPayments",
+        "RepaymentsOfLongTermCapitalLeaseObligations",
         // Cash flow — long-term debt reported net only
         "ProceedsFromRepaymentsOfRelatedPartyDebt",
         "ProceedsFromRepaymentsOfSecuredDebt",
@@ -1133,8 +1142,7 @@ public class ScoringService {
                 return grossCashFlow - (financingTotal.Value + ResolveField(yearData, DividendsChain, 0m)!.Value);
         }
 
-        decimal netDebtIssuance = ResolveDebtProceeds(yearData) - ResolveDebtRepayments(yearData)
-            + ResolveNetOnlyDebt(yearData) + ResolveNetShortTermDebt(yearData);
+        decimal netDebtIssuance = ResolveNetDebtIssuance(yearData);
 
         decimal stockProceeds = ResolveStockProceeds(yearData);
         decimal stockRepurchase = ResolveField(yearData, StockRepurchaseChain, 0m)!.Value;
@@ -1151,22 +1159,63 @@ public class ScoringService {
     private const decimal ParentCoverTolerance = 0.001m;
 
     /// <summary>
+    /// Net debt issuance: proceeds minus repayments, plus the net-only lines and net short-term
+    /// borrowing. When the filer reports none of these, the all-debt net figure
+    /// (<c>ProceedsFromRepaymentsOfDebt</c>) stands in (E16).
+    /// </summary>
+    internal static decimal ResolveNetDebtIssuance(IReadOnlyDictionary<string, decimal> yearData) {
+        decimal? proceeds = ResolveDebtProceedsOrNull(yearData);
+        decimal? repayments = ResolveDebtRepaymentsOrNull(yearData);
+        if (!proceeds.HasValue && !repayments.HasValue && !HasNetOnlyDebt(yearData) && !HasShortTermDebt(yearData))
+            return ValueOrNull(yearData, "ProceedsFromRepaymentsOfDebt") ?? 0m;
+
+        return (proceeds ?? 0m) - (repayments ?? 0m) + ResolveNetOnlyDebt(yearData) + ResolveNetShortTermDebt(yearData);
+    }
+
+    /// <summary>
     /// Long-term debt proceeds nested per the taxonomy: the instrument lines under long-term,
     /// long-term under the all-debt total. A parent that is at least the sum of its present
     /// children (within 0.1%) contains them; a smaller parent is a separate line and both count.
+    /// Proceeds net of issuance costs sit just below gross, so the parent test can't place them:
+    /// they count only when no gross line is reported (E16).
     /// </summary>
     internal static decimal ResolveDebtProceeds(IReadOnlyDictionary<string, decimal> yearData) =>
-        ResolveNestedDebt(yearData, "ProceedsFromIssuanceOfDebt", "ProceedsFromIssuanceOfLongTermDebt",
-            LongTermDebtProceedsLines);
+        ResolveDebtProceedsOrNull(yearData) ?? 0m;
 
-    /// <summary>Long-term debt repayments, the same shape as proceeds.</summary>
+    private static decimal? ResolveDebtProceedsOrNull(IReadOnlyDictionary<string, decimal> yearData) {
+        decimal? longTerm = NestParent(ValueOrNull(yearData, "ProceedsFromIssuanceOfLongTermDebt"),
+            SumDistinctLines(yearData, LongTermDebtProceedsLines));
+        decimal? proceeds = NestParent(ValueOrNull(yearData, "ProceedsFromIssuanceOfDebt"), longTerm);
+        return proceeds ?? ValueOrNull(yearData, "ProceedsFromDebtNetOfIssuanceCosts");
+    }
+
+    /// <summary>
+    /// Debt repayments, the same shape as proceeds. Two us-gaap totals also hold finance-lease
+    /// principal, which stays outside net cash flow: each nests over its debt lines plus the
+    /// lease, and the lease is then taken out again (E16).
+    /// </summary>
     internal static decimal ResolveDebtRepayments(IReadOnlyDictionary<string, decimal> yearData) =>
-        ResolveNestedDebt(yearData, "RepaymentsOfDebt", "RepaymentsOfLongTermDebt", LongTermDebtRepaymentLines);
+        ResolveDebtRepaymentsOrNull(yearData) ?? 0m;
 
-    private static decimal ResolveNestedDebt(IReadOnlyDictionary<string, decimal> yearData,
-        string allDebt, string longTermDebt, string[] lines) {
-        decimal? longTerm = NestParent(ValueOrNull(yearData, longTermDebt), SumDistinctLines(yearData, lines));
-        return NestParent(ValueOrNull(yearData, allDebt), longTerm) ?? 0m;
+    private static decimal? ResolveDebtRepaymentsOrNull(IReadOnlyDictionary<string, decimal> yearData) {
+        decimal lease = ValueOrNull(yearData, "FinanceLeasePrincipalPayments")
+            ?? ValueOrNull(yearData, "RepaymentsOfLongTermCapitalLeaseObligations") ?? 0m;
+        decimal? longTerm = NestParent(ValueOrNull(yearData, "RepaymentsOfLongTermDebt"),
+            SumDistinctLines(yearData, LongTermDebtRepaymentLines));
+        longTerm = NestParentLessLease(
+            ValueOrNull(yearData, "RepaymentsOfLongTermDebtAndCapitalSecurities"), longTerm, lease);
+        decimal? repayments = NestParent(ValueOrNull(yearData, "RepaymentsOfDebt"), longTerm);
+        return NestParentLessLease(
+            ValueOrNull(yearData, "RepaymentsOfDebtAndCapitalLeaseObligations"), repayments, lease);
+    }
+
+    // A total of debt plus finance-lease principal, nested over the debt lines plus the lease,
+    // with the lease taken out again.
+    private static decimal? NestParentLessLease(decimal? parent, decimal? children, decimal lease) {
+        if (!parent.HasValue)
+            return children;
+        decimal? childrenWithLease = children.HasValue || lease != 0m ? (children ?? 0m) + lease : null;
+        return NestParent(parent, childrenWithLease)!.Value - lease;
     }
 
     /// <summary>Net debt lines reported without either gross side.</summary>
@@ -1178,6 +1227,33 @@ public class ScoringService {
             total += ValueOrNull(yearData, line.Net) ?? 0m;
         }
         return total;
+    }
+
+    private static bool HasNetOnlyDebt(IReadOnlyDictionary<string, decimal> yearData) {
+        foreach (NetDebtLine line in NetOnlyDebtLines) {
+            if (yearData.ContainsKey(line.Net) && !yearData.ContainsKey(line.Proceeds)
+                && !yearData.ContainsKey(line.Repayments))
+                return true;
+        }
+        return false;
+    }
+
+    // Whether ResolveNetShortTermDebt counts any line: the net short-term figure, commercial
+    // paper, a gross short-term line, or net lines of credit.
+    private static bool HasShortTermDebt(IReadOnlyDictionary<string, decimal> yearData) {
+        if (yearData.ContainsKey("ProceedsFromRepaymentsOfShortTermDebt")
+            || yearData.ContainsKey("ProceedsFromRepaymentsOfCommercialPaper"))
+            return true;
+        decimal? linesOfCreditProceeds = NestParent(ValueOrNull(yearData, "ProceedsFromLinesOfCredit"),
+            SumDistinctLines(yearData, LinesOfCreditProceedsLines));
+        if (linesOfCreditProceeds.HasValue
+            || SumDistinctLines(yearData, ShortTermDebtProceedsLines).HasValue
+            || yearData.ContainsKey("ProceedsFromShortTermDebt")
+            || yearData.ContainsKey("RepaymentsOfShortTermDebt")
+            || SumDistinctLines(yearData, ShortTermDebtRepaymentLines).HasValue)
+            return true;
+        return !yearData.ContainsKey("RepaymentsOfLinesOfCredit")
+            && yearData.ContainsKey("ProceedsFromRepaymentsOfLinesOfCredit");
     }
 
     /// <summary>

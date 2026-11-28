@@ -21,7 +21,7 @@ The project had no industry field. The SEC publishes one per registrant, the Sta
 - The range is defined once, in `IndustryClassification` (`FinancialSicMin`, `FinancialSicMax`, `IsFinancial`). SQL binds the two constants as parameters, and the frontend uses the API's `isFinancial`.
 
 ### Read-time flag, nothing excluded
-- Scoring ignores the SIC: no check, score, `check_results` or stored score row changes.
+- Scoring ignored the SIC when this ADR was written: no check, score, `check_results` or stored score row changed. Since ADR 0015, scoring reads it to pick the net cash flow basis for financials (SIC 6000–6499).
 - The value and moat score reads (`GetCompanyScoresStmt`, `GetCompanyMoatScoresStmt`) `LEFT JOIN companies` and return `sicCode`, `sicDescription` and `isFinancial`.
 - `financials=only|exclude` (any other value = all) filters `/api/reports/scores`, `/api/reports/moat-scores` and `/api/reports/graham-backtest`. Exclude keeps companies without a SIC.
 - The value, moat and backtest pages have a Financials select. The two score pages show a "Financial" badge whose tooltip gives the SIC code and description.

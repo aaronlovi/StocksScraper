@@ -38,8 +38,8 @@ A ratio over a denominator ≤ 0 **fails** its check. The rule lives in the chec
 | Debt (D/E, D/B, moat D/E) | long-term chain + current portion + short-term borrowings; each missing tag is 0 (see "Debt for the debt ratios") |
 | Debt-free (interest coverage) | no long-term or other debt concept (current, short-term, notes, credit lines, combined) is non-zero |
 | Goodwill, intangibles | 0 |
-| Dividends | 0 when the year has a cash-flow statement |
-| Capex | **unknown** when the year reports D&A: the year leaves the owner-earnings average, ROE (OE), the moat positive-OE count and the capex ratio. With neither capex nor D&A, capex is 0 |
+| Dividends | 0 when missing |
+| Capex | **unknown** when the year's total D&A is > 0: the year leaves the owner-earnings average, ROE (OE), the moat positive-OE count and the capex ratio. Without capex and with D&A missing, 0 or negative, capex is 0 |
 | Balance sheet in a newer 10-Q | filled from the latest 10-K (below) |
 
 ### Latest-10-K fallback for balance-sheet fields
@@ -62,7 +62,7 @@ A chain is either alternatives (first found) or lines to combine:
 - **Nested, with a parent guard:** debt proceeds and repayments follow the taxonomy tree: the instrument lines (senior, convertible, secured, unsecured, subordinated, medium-term notes, first mortgage bonds, other, long-term credit lines, related-party; E12) under long-term, long-term under the all-debt total. A parent at least the sum of its present children (within 0.1%) contains them; a smaller parent is a separate line, so both count. Equal sibling values are one line tagged twice.
 - **Share proceeds (E12):** common stock, IPO, private placement, warrant issuance and exercise, stock plans, LP units, contributed capital and convertible preferred are siblings, with the employee-plan total (over option exercises), under the all-equity total. Preferred stock counts for that nesting test but stays in its own chain. The same figure feeds adjusted retained earnings (checks 11 and 13).
 - **Net-only debt tags (E12):** `ProceedsFromRepaymentsOf` related-party, secured, notes payable and other long-term debt count only when neither gross side is present.
-- **Combined debt tags (E16):** `RepaymentsOfLongTermDebtAndCapitalSecurities` nests over the long-term repayments plus finance-lease principal, and `RepaymentsOfDebtAndCapitalLeaseObligations` over the all-debt repayments plus the lease; the lease is then taken out again, because leases stay outside net cash flow. `ProceedsFromDebtNetOfIssuanceCosts` counts only without a gross long-term or all-debt proceeds line (net of costs, it sits just below gross, so the parent test can't place it). `ProceedsFromRepaymentsOfDebt` counts only when no other debt line is reported.
+- **Combined debt tags (E16):** `RepaymentsOfLongTermDebtAndCapitalSecurities` nests over the long-term repayments plus finance-lease principal, and `RepaymentsOfDebtAndCapitalLeaseObligations` over the all-debt repayments plus the lease; the lease is then taken out again, because leases stay outside net cash flow. `ProceedsFromDebtNetOfIssuanceCosts` counts only when no gross debt proceeds line is reported: neither the all-debt or long-term total nor any long-term instrument line (net of costs, it sits just below gross, so the parent test can't place it). `ProceedsFromRepaymentsOfDebt` counts only when no other debt line is reported.
 - **Short-term debt:** the net short-term figure stands alone when present. Otherwise notes payable, bank debt, lines of credit and other short-term debt, proceeds and repayments each under their total (E12); lines-of-credit proceeds nest over the unsecured and secured lines (E15); net lines of credit only without a gross lines tag. Plus net commercial paper.
 
 ### Debt for the debt ratios

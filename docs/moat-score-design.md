@@ -48,10 +48,10 @@ All margin and return checks that reference an "average" compute the metric per 
 
 - **Gross margin (per year)**: `Gross Profit / Revenue * 100`. Gross Profit is resolved directly from the `GrossProfit` concept if reported; otherwise derived as `Revenue - COGS`. Revenue and COGS each use fallback chains (see section 5.2). If neither Gross Profit nor COGS is available for a year, that year is excluded from the average. The check returns `NotAvailable` if no years have computable gross margin.
 - **Operating margin (per year)**: `Operating Income / Revenue * 100`. Same averaging and fallback pattern. This deliberately uses `OperatingIncomeLoss` rather than `NetIncomeLoss` because net income is subject to manipulation in individual years through timing of asset sales/write-downs, tax provision adjustments, one-time restructuring charges, and interest expense from financing decisions. Operating income captures core business profitability before these distortions.
-- **Revenue CAGR**: `(Revenue_latest / Revenue_oldest) ^ (1 / years) - 1`, using the oldest and most recent fiscal years with revenue data.
+- **Revenue CAGR**: `(Revenue_latest / Revenue_oldest) ^ (1 / years) - 1`, using the oldest and most recent fiscal years with revenue data; `years` is the gap between their year keys (at least 1), and both revenues must be > 0.
 - **Owner earnings (per year)**: `Net Income + total D&A + Deferred Tax + Other Non-Cash − CapEx + Working Capital Change`, the same per-year function as the Value Score. Total D&A includes depreciation (capex is gross). A year with D&A but no capex tag has unknown capex: it leaves the owner-earnings average, ROE (OE), the positive-OE count and the capex ratio (ADR 0013).
 - **CapEx ratio**: `Average annual CapEx / Average annual Owner Earnings * 100`. CapEx is averaged over years with known owner earnings and a capex tag. Average owner earnings ≤ 0 fails the check (sign rule).
-- **Interest coverage**: `Operating Income / Interest Expense`, using the most recent fiscal year. Without an interest figure, a debt-free company (no long-term, current, short-term, notes, credit-line or combined debt tag is non-zero on the latest balance sheet) passes when operating income is > 0 and fails when it is ≤ 0; otherwise the check is not available.
+- **Interest coverage**: `Operating Income / Interest Expense`, using the most recent fiscal year that reports operating income, with that year's interest expense. Without an interest figure, a debt-free company (no long-term, current, short-term, notes, credit-line or combined debt tag is non-zero on the latest balance sheet) passes when operating income is > 0 and fails when it is ≤ 0; otherwise the check is not available.
 - **Debt-to-equity**: latest balance sheet; gaps in a newer 10-Q are filled from the latest 10-K. Equity ≤ 0 fails the check (sign rule).
 - **ROE (CF and OE)**: `Σ numerator / Σ average equity * 100` over the years with both; average equity = (prior year's equity + this year's) ÷ 2, or this year's alone without a prior year. The CF numerator is net cash flow + dividends; the OE numerator is owner earnings. The sum ≤ 0, or any year's average equity ≤ 0, fails the check (ADR 0013). The trend chart shows each year's numerator over its average equity.
 - **Estimated return (OE)**: `Average Owner Earnings / Market Cap * 100`. Owner earnings are before dividends, so dividends are not subtracted.
@@ -78,7 +78,7 @@ All margin and return checks that reference an "average" compute the metric per 
 
 ### 4.1. Supplementary Trend Charts - Design Note on Stability
 
-Standard deviation over 5-7 years of data is not a meaningful stability measure. Instead of computing STDDEV-based scoring checks for margin and ROE consistency, these metrics will be **graphed as trend charts** on the Moat Score detail page, using the same format as the existing AR / Revenue sparkline. This lets the investor visually assess consistency and trajectory without reducing it to a single pass/fail number.
+Standard deviation over the moat window (at most 8 annual reports) is not a meaningful stability measure. Instead of computing STDDEV-based scoring checks for margin and ROE consistency, these metrics will be **graphed as trend charts** on the Moat Score detail page, using the same format as the existing AR / Revenue sparkline. This lets the investor visually assess consistency and trajectory without reducing it to a single pass/fail number.
 
 ### 4.2. Supplementary Trend Charts - Proposed Charts
 
@@ -111,8 +111,8 @@ The existing scoring infrastructure already computes:
 
 | Concept | XBRL Tag(s) | Used For |
 |---------|-------------|----------|
-| Revenue | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet` | Gross margin, revenue growth |
+| Revenue | `Revenues`, `RevenueFromContractWithCustomerExcludingAssessedTax`, `SalesRevenueNet`, `RevenueFromContractWithCustomerIncludingAssessedTax` | Gross margin, revenue growth |
 | Cost of Goods Sold | `CostOfGoodsAndServicesSold`, `CostOfRevenue`, `CostOfGoodsSold` | Gross margin |
 | Operating Income | `OperatingIncomeLoss` | Operating margin, interest coverage |
-| Interest Expense | `InterestExpense`, `InterestExpenseDebt` | Interest coverage |
+| Interest Expense | `InterestExpense`, `InterestExpenseDebt`, `InterestExpenseNonoperating` | Interest coverage |
 | Gross Profit | `GrossProfit` (alternative to Revenue - COGS) | Gross margin |

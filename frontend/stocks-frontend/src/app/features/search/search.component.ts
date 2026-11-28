@@ -37,22 +37,25 @@ export class SearchComponent implements OnInit {
     });
   }
 
+  // The query-param subscription fetches when the URL changes; fetch here only when it won't.
   doSearch(): void {
-    this.page.set(1);
-    this.router.navigate([], {
-      queryParams: { q: this.query, page: 1 },
-      queryParamsHandling: 'merge'
-    });
-    this.fetchResults();
+    this.showPage({ q: this.query, page: 1 });
   }
 
   goToPage(p: number): void {
-    this.page.set(p);
-    this.router.navigate([], {
-      queryParams: { page: p },
-      queryParamsHandling: 'merge'
-    });
-    this.fetchResults();
+    this.showPage({ q: this.query, page: p });
+  }
+
+  private showPage(target: { q: string; page: number }): void {
+    const current = this.route.snapshot.queryParams;
+    const unchanged = (current['q'] ?? '') === target.q
+      && parseInt(current['page'] ?? '1', 10) === target.page;
+    this.page.set(target.page);
+    if (unchanged || !target.q) {
+      this.fetchResults();
+      return;
+    }
+    this.router.navigate([], { queryParams: target, queryParamsHandling: 'merge' });
   }
 
   private fetchResults(): void {

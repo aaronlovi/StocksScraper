@@ -7,6 +7,8 @@
   - [2.1. Philosophy - Key Differences from Value Score](#21-philosophy---key-differences-from-value-score)
   - [2.2. Philosophy - Target Companies](#22-philosophy---target-companies)
 - [3. Scoring Checks](#3-scoring-checks)
+  - [3.1. Scoring Checks - Computation Notes](#31-scoring-checks---computation-notes)
+  - [3.2. Scoring Checks - Check Table](#32-scoring-checks---check-table)
 - [4. Supplementary Trend Charts](#4-supplementary-trend-charts)
   - [4.1. Supplementary Trend Charts - Design Note on Stability](#41-supplementary-trend-charts---design-note-on-stability)
   - [4.2. Supplementary Trend Charts - Proposed Charts](#42-supplementary-trend-charts---proposed-charts)
@@ -42,19 +44,24 @@ Companies like Coca-Cola, Apple, Visa, Mastercard, Procter & Gamble, Moody's —
 
 ## 3. Scoring Checks
 
-All margin and return checks that reference an "average" compute the metric per fiscal year (from annual 10-K data only), then average those yearly values across all available years. This is the same averaging pattern used by the Value Score for owner earnings and net cash flow. ROE is the exception on both scores: a sum of numerators over a sum of average equity (E6, ADR 0013).
+Since 2026-11-29 the moat score is computed on the shared scoring core's aggregation (ADR 0016): EDGAR's adapter builds the company's input from its annual 10-K facts, and the core aggregates the newest **8 annual years** (the window; group none, so no financial scorecard). A 9th annual report is fetched only as the oldest year's opening balance sheet. `MoatScoringService` then evaluates the 13 checks below on the core's figures, plus a few moat-only figures that EDGAR still computes itself, over the same window years. Averages are per fiscal year, then averaged over the window years that have the figure; ROE is a sum of numerators over a sum of average equity.
 
 ### 3.1. Scoring Checks - Computation Notes
 
-- **Gross margin (per year)**: `Gross Profit / Revenue * 100`. Gross Profit is resolved directly from the `GrossProfit` concept if reported; otherwise derived as `Revenue - COGS`. Revenue and COGS each use fallback chains (see section 5.2). If neither Gross Profit nor COGS is available for a year, that year is excluded from the average. The check returns `NotAvailable` if no years have computable gross margin.
-- **Operating margin (per year)**: `Operating Income / Revenue * 100`. Same averaging and fallback pattern. This deliberately uses `OperatingIncomeLoss` rather than `NetIncomeLoss` because net income is subject to manipulation in individual years through timing of asset sales/write-downs, tax provision adjustments, one-time restructuring charges, and interest expense from financing decisions. Operating income captures core business profitability before these distortions.
-- **Revenue CAGR**: `(Revenue_latest / Revenue_oldest) ^ (1 / years) - 1`, using the oldest and most recent fiscal years with revenue data; `years` is the gap between their year keys (at least 1), and both revenues must be > 0.
-- **Owner earnings (per year)**: `Net Income + total D&A + Deferred Tax + Other Non-Cash − CapEx + Working Capital Change`, the same per-year function as the Value Score. Total D&A includes depreciation (capex is gross). A year with D&A but no capex tag has unknown capex: it leaves the owner-earnings average, ROE (OE), the positive-OE count and the capex ratio (ADR 0013).
-- **CapEx ratio**: `Average annual CapEx / Average annual Owner Earnings * 100`. CapEx is averaged over years with known owner earnings and a capex tag. Average owner earnings ≤ 0 fails the check (sign rule).
-- **Interest coverage**: `Operating Income / Interest Expense`, using the most recent fiscal year that reports operating income, with that year's interest expense. Without an interest figure, a debt-free company (no long-term, current, short-term, notes, credit-line or combined debt tag is non-zero on the latest balance sheet) passes when operating income is > 0 and fails when it is ≤ 0; otherwise the check is not available.
-- **Debt-to-equity**: latest balance sheet; gaps in a newer 10-Q are filled from the latest 10-K. Equity ≤ 0 fails the check (sign rule).
-- **ROE (CF and OE)**: `Σ numerator / Σ average equity * 100` over the years with both; average equity = (prior year's equity + this year's) ÷ 2, or this year's alone without a prior year. The CF numerator is net cash flow + dividends; the OE numerator is owner earnings. The sum ≤ 0, or any year's average equity ≤ 0, fails the check (ADR 0013). The trend chart shows each year's numerator over its average equity.
-- **Estimated return (OE)**: `Average Owner Earnings / Market Cap * 100`. Owner earnings are before dividends, so dividends are not subtracted.
+- **From the core's figures:**
+  - **ROE (CF and OE)**: `Σ numerator / Σ average equity * 100` over the window years with both (the core's `RoeCashFlow` and `RoeOwnerEarnings`). Average equity = (opening + closing) ÷ 2, where the opening is the annual sheet 330–400 days before the year end; without one, the closing equity alone. The CF numerator is net cash flow + dividends; the OE numerator is owner earnings. The sum ≤ 0, or any entering year's average equity ≤ 0, fails the check (`SignFail`). The trend chart shows each year's own percentage; a year with average equity ≤ 0 has no point.
+  - **Owner earnings (per year)**: the core's `Net Income + D&A + Deferred Tax + Other Non-Cash − CapEx + Working Capital Change`, with capex gross and its sign normalized (a negative capex tag counts as spending). A year with D&A but no capex tag has unknown capex and leaves the averages. Check 6 counts the window years with owner earnings and how many are positive.
+  - **CapEx ratio**: the mean of the core's yearly capex purchases over the window years with owner earnings and capex, divided by average owner earnings, × 100. Average owner earnings ≤ 0 fails the check (sign rule).
+  - **Estimated return (OE)**: `Average Owner Earnings / Market Cap * 100`. Owner earnings are before dividends, so dividends are not subtracted. For a non-USD filer the owner earnings are converted to USD at the value score's FX rate (ADR 0017); without a rate, checks 12 and 13 are not available.
+  - **History**: the number of window years (`HistoryYears`).
+- **EDGAR's own, over the window years:**
+  - **Gross margin (per year)**: `Gross Profit / Revenue * 100`. Gross Profit is resolved directly from the `GrossProfit` concept if reported; otherwise derived as `Revenue - COGS`. Revenue and COGS each use fallback chains (see section 5.2). If neither Gross Profit nor COGS is available for a year, that year is excluded from the average. The check returns `NotAvailable` if no years have computable gross margin.
+  - **Operating margin (per year)**: `Operating Income / Revenue * 100`. Same averaging and fallback pattern. This deliberately uses `OperatingIncomeLoss` rather than `NetIncomeLoss` because net income is subject to manipulation in individual years through timing of asset sales/write-downs, tax provision adjustments, one-time restructuring charges, and interest expense from financing decisions. Operating income captures core business profitability before these distortions.
+  - **Revenue CAGR**: `(Revenue_latest / Revenue_oldest) ^ (1 / years) - 1`, using the oldest and most recent window years with revenue data; `years` is the gap between their year keys (at least 1), and both revenues must be > 0.
+  - **Interest coverage**: `Operating Income / Interest Expense`, using the most recent window year that reports operating income, with that year's interest expense. Without an interest figure, a debt-free company (no long-term, current, short-term, notes, credit-line or combined debt tag is non-zero on the latest balance sheet) passes when operating income is > 0 and fails when it is ≤ 0; otherwise the check is not available.
+  - **Consistent dividend or buyback**: the share of window years with dividends or buybacks.
+  - **Debt-to-equity**: latest balance sheet; gaps in a newer 10-Q are filled from the latest 10-K. Equity ≤ 0 fails the check (sign rule).
+- **Measured against the prototype's moat pass (2026-11-29):** 49 of 14,040 scores differ, all by design: the 9th report as the oldest year's opening sheet, the 330–400-day opening window, and negative capex counted as spending.
 
 ### 3.2. Scoring Checks - Check Table
 
@@ -97,7 +104,7 @@ Each chart displays yearly values as a table plus an SVG sparkline, identical in
 
 ### 5.1. Data Requirements - Already Available
 
-The existing scoring infrastructure already computes:
+The shared scoring core (or, for revenue and the debt ratio, EDGAR's existing scoring code) already provides:
 
 - ROE (CF and OE) per year
 - Owner earnings per year

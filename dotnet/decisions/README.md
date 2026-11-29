@@ -18,6 +18,8 @@ This folder contains Architecture Decision Records for the StocksScraper solutio
 | 10 | Folder Structure for ADRs | Accepted | 2025-06-14 | [0010-folder-structure-for-adrs.md](0010-folder-structure-for-adrs.md) |
 | 11 | Multi-Year Taxonomy Strategy | Accepted | 2026-02-16 | [0011-multi-year-taxonomy-strategy.md](0011-multi-year-taxonomy-strategy.md) |
 | 12 | Graham Score Snapshots for Backtesting | Accepted | 2026-07-01 | [0012-graham-score-snapshots-for-backtesting.md](0012-graham-score-snapshots-for-backtesting.md) |
-| 13 | Scoring Data Rules | Accepted | 2026-11-22 | [0013-scoring-data-rules.md](0013-scoring-data-rules.md) |
-| 14 | Financials Flag from SEC SIC Codes | Accepted | 2026-11-22 | [0014-financials-flag-from-sic-codes.md](0014-financials-flag-from-sic-codes.md) |
-| 15 | Financing-Total Net Cash Flow for Financials | Accepted | 2026-11-23 | [0015-financing-total-net-cash-flow-for-financials.md](0015-financing-total-net-cash-flow-for-financials.md) |
+| 13 | Scoring Data Rules | Accepted (amended by 16) | 2026-11-22 | [0013-scoring-data-rules.md](0013-scoring-data-rules.md) |
+| 14 | Financials Flag from SEC SIC Codes | Superseded by 16 | 2026-11-22 | [0014-financials-flag-from-sic-codes.md](0014-financials-flag-from-sic-codes.md) |
+| 15 | Financing-Total Net Cash Flow for Financials | Superseded by 16 | 2026-11-23 | [0015-financing-total-net-cash-flow-for-financials.md](0015-financing-total-net-cash-flow-for-financials.md) |
+| 16 | Value and Moat Scores on the Shared Scoring Core | Accepted | 2026-11-29 | [0016-scores-on-the-shared-scoring-core.md](0016-scores-on-the-shared-scoring-core.md) |
+| 17 | FX Rates for Non-USD Filers | Accepted | 2026-11-29 | [0017-fx-rates-for-non-usd-filers.md](0017-fx-rates-for-non-usd-filers.md) |

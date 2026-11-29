@@ -1,7 +1,7 @@
 # 15. Financing-Total Net Cash Flow for Financials
 
 ## Status
-Accepted (2026-11-23). Amends ADR 0013 (net cash flow) and ADR 0014 (scoring now reads the SIC).
+Superseded by ADR 0016 (2026-11-29). Accepted 2026-11-23; amended ADR 0013 (net cash flow) and ADR 0014 (scoring read the SIC). Retired with the shared core: financial groups are scored on the financial scorecard (F-1..F-16), which has no net cash flow check, and net cash flow uses the chains for every company again.
 
 ## Context
 Net cash flow (NCF) feeds value checks 4 (average NCF), 6 and 8 (estimated return CF), 14 (ROE CF) and moat check 1 (ROE CF). ADR 0013 defines it as the change in cash minus net debt, stock and preferred issuance, each built from tag chains. Every other financing flow counts as cash generated. For a bank that includes deposit growth, and for other lenders and insurers, FHLB borrowings, repos and similar funding. This was open item E5.

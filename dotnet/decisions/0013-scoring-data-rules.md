@@ -1,7 +1,7 @@
 # 13. Scoring Data Rules
 
 ## Status
-Accepted (2026-11-22; amended the same day for E10 and E11, on 2026-11-23 for E6, E12, E13 and E15, and on 2026-11-28 for E16)
+Accepted (2026-11-22; amended the same day for E10 and E11, on 2026-11-23 for E6, E12, E13 and E15, and on 2026-11-28 for E16). **Amended by ADR 0016 (2026-11-29):** the scoring rules below now live in the shared scoring core; see "Since the shared core".
 
 ## Context
 The value score (`ScoringService`, 15 checks) and the moat score (`MoatScoringService`, 13 checks) were ported from tsx-aggregator before tsx fixed a series of data-handling defects. A review of the 2026-08-23 load found that the ports still carried those defects and that EDGAR's XBRL tags added some of their own:
@@ -110,6 +110,11 @@ ROE = 100 × Σ numerator ÷ Σ average equity, over the annual years where both
 - Numerators: CF = net cash flow + dividends paid (NCF is after dividends, which left payers behind buyback companies); OE = owner earnings (unchanged).
 - Sign rule: the check fails when the sum, or any entering year's average equity, is ≤ 0. The ratio is still shown (null only when the sum is 0).
 - The moat trend chart shows each year's numerator over that year's average equity.
+
+### Since the shared core (ADR 0016)
+- **Still EDGAR's (the adapter's inputs):** the tag chains and fallbacks, chain classification and summing, missing versus zero per field, taxonomy-weight signs, debt for the debt ratios, annual year keys, duplicate facts in several units, the filing's own period. `ScoringCoreAdapter` builds the core's input with them.
+- **Now the core's (same intent, the core's definition):** the three-state checks and the sign rule; owner earnings and the capex rule (capex is gross and its sign is normalized, so a negative capex tag counts as spending); ROE as Σ ÷ Σ with average equity, the opening sheet being the one 330–400 days before the year end; the adjusted retained earnings window; dividends in the returns and the max price. The checks are the core's 16 (ordinary) or F-1..F-16 (financial groups).
+- **Changed:** the latest-10-K fallback is the adapter's latest balance sheet, gap-filled from the newest 10-K. Stored check results are 17 letters (the scorecard, then 16 checks; V025). The financing-total net cash flow of ADR 0015 is retired.
 
 ## Consequences
 - Measured on the 2026-08-23 load with the read-only `--snapshot-scores` command and `scripts/score_snapshot_diff.py`, baseline → all fixes:

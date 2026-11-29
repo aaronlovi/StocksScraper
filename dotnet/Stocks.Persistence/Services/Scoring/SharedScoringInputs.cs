@@ -44,12 +44,5 @@ public static class SharedScoringInputs {
     /// Every concept the core path fetches: today's <see cref="ScoringService.AllConceptNames"/>, then
     /// <see cref="NewConceptNames"/> (the two don't overlap; a test checks it).
     /// </summary>
-    public static readonly string[] ConceptNames = Concat(ScoringService.AllConceptNames, NewConceptNames);
-
-    private static string[] Concat(string[] first, string[] second) {
-        var names = new string[first.Length + second.Length];
-        first.CopyTo(names, 0);
-        second.CopyTo(names, first.Length);
-        return names;
-    }
+    public static readonly string[] ConceptNames = ScoringService.Concat(ScoringService.AllConceptNames, NewConceptNames);
 }

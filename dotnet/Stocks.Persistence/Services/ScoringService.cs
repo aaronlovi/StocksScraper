@@ -1801,7 +1801,7 @@ public class ScoringService {
         }
     }
 
-    private static string[] Concat(string[] first, string[] second) {
+    internal static string[] Concat(string[] first, string[] second) {
         var result = new string[first.Length + second.Length];
         first.CopyTo(result, 0);
         second.CopyTo(result, first.Length);

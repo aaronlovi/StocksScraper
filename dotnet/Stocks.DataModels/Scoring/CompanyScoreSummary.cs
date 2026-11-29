@@ -5,7 +5,8 @@ namespace Stocks.DataModels.Scoring;
 /// <summary>
 /// A company's stored value score row. <see cref="CheckResults"/> holds the 15 check
 /// results encoded by <see cref="ScoringCheckResults"/>; null for rows written before
-/// they were stored.
+/// they were stored. <see cref="Shared"/> holds the shared scoring core's extra fields (V025); null for today's
+/// scoring, written as nulls.
 /// </summary>
 public record CompanyScoreSummary(
     ulong CompanyId,
@@ -37,7 +38,8 @@ public record CompanyScoreSummary(
     DateTime ComputedAt,
     string? CheckResults = null,
     int? SicCode = null,
-    string? SicDescription = null) {
+    string? SicDescription = null,
+    SharedScoreFields? Shared = null) {
     /// <summary>SIC 6000-6499 (<see cref="IndustryClassification"/>). Report reads fill the SIC; scoring does not.</summary>
     public bool IsFinancial => IndustryClassification.IsFinancial(SicCode);
 }

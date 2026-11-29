@@ -118,8 +118,8 @@ public class ArRevenueTests {
     [Fact]
     public void ResolveArRevenueByYear_ComputesCorrectRatio() {
         var values = new List<ScoringConceptValue> {
-            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1),
-            new("Revenues", 1000m, new DateOnly(2023, 12, 31), 1, 1),
+            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1, "usd"),
+            new("Revenues", 1000m, new DateOnly(2023, 12, 31), 1, 1, "usd"),
         };
 
         List<object> rows = CompanyEndpoints.ResolveArRevenueByYear(values);
@@ -136,7 +136,7 @@ public class ArRevenueTests {
     [Fact]
     public void ResolveArRevenueByYear_NullRatioWhenRevenueMissing() {
         var values = new List<ScoringConceptValue> {
-            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1),
+            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1, "usd"),
         };
 
         List<object> rows = CompanyEndpoints.ResolveArRevenueByYear(values);
@@ -149,12 +149,12 @@ public class ArRevenueTests {
     [Fact]
     public void ResolveArRevenueByYear_MultipleYearsSortedDescending() {
         var values = new List<ScoringConceptValue> {
-            new("AccountsReceivableNetCurrent", 100m, new DateOnly(2021, 12, 31), 2, 1),
-            new("Revenues", 500m, new DateOnly(2021, 12, 31), 1, 1),
-            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1),
-            new("Revenues", 1000m, new DateOnly(2023, 12, 31), 1, 1),
-            new("AccountsReceivableNetCurrent", 150m, new DateOnly(2022, 12, 31), 2, 1),
-            new("Revenues", 750m, new DateOnly(2022, 12, 31), 1, 1),
+            new("AccountsReceivableNetCurrent", 100m, new DateOnly(2021, 12, 31), 2, 1, "usd"),
+            new("Revenues", 500m, new DateOnly(2021, 12, 31), 1, 1, "usd"),
+            new("AccountsReceivableNetCurrent", 200m, new DateOnly(2023, 12, 31), 2, 1, "usd"),
+            new("Revenues", 1000m, new DateOnly(2023, 12, 31), 1, 1, "usd"),
+            new("AccountsReceivableNetCurrent", 150m, new DateOnly(2022, 12, 31), 2, 1, "usd"),
+            new("Revenues", 750m, new DateOnly(2022, 12, 31), 1, 1, "usd"),
         };
 
         List<object> rows = CompanyEndpoints.ResolveArRevenueByYear(values);

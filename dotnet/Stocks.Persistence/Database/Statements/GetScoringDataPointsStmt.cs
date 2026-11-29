@@ -7,13 +7,13 @@ using Stocks.DataModels.Scoring;
 namespace Stocks.Persistence.Database.Statements;
 
 internal class GetScoringDataPointsStmt : QueryDbStmtBase {
-    private const string Sql = @"
-SELECT concept_name, value, report_date, balance_type_id, filing_type
+    internal const string Sql = @"
+SELECT concept_name, value, report_date, balance_type_id, filing_type, unit
 FROM (
     SELECT DISTINCT ON (s.submission_id, tc.name)
         tc.name AS concept_name, dp.value, s.report_date,
         tc.taxonomy_balance_type_id AS balance_type_id,
-        s.filing_type
+        s.filing_type, u.data_point_unit_name AS unit
     FROM data_points dp
     JOIN taxonomy_concepts tc ON dp.taxonomy_concept_id = tc.taxonomy_concept_id
     JOIN submissions s ON dp.submission_id = s.submission_id AND dp.company_id = s.company_id
@@ -66,6 +66,7 @@ ORDER BY report_date DESC, concept_name";
     private static int _reportDateIndex = -1;
     private static int _balanceTypeIdIndex = -1;
     private static int _filingTypeIndex = -1;
+    private static int _unitIndex = -1;
 
     public GetScoringDataPointsStmt(ulong companyId, string[] conceptNames)
         : this(companyId, conceptNames, 5) { }
@@ -88,6 +89,7 @@ ORDER BY report_date DESC, concept_name";
         _reportDateIndex = reader.GetOrdinal("report_date");
         _balanceTypeIdIndex = reader.GetOrdinal("balance_type_id");
         _filingTypeIndex = reader.GetOrdinal("filing_type");
+        _unitIndex = reader.GetOrdinal("unit");
     }
 
     protected override void ClearResults() => _results.Clear();
@@ -106,7 +108,8 @@ ORDER BY report_date DESC, concept_name";
             reader.GetDecimal(_valueIndex),
             DateOnly.FromDateTime(reader.GetDateTime(_reportDateIndex)),
             reader.GetInt32(_balanceTypeIdIndex),
-            reader.GetInt32(_filingTypeIndex)
+            reader.GetInt32(_filingTypeIndex),
+            reader.GetString(_unitIndex)
         );
         _results.Add(value);
         return true;

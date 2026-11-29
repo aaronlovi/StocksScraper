@@ -10,7 +10,7 @@ namespace Stocks.EDGARScraper.Tests.Scoring;
 /// <summary>E7: each 10-K report date gets its own annual year key.</summary>
 public class FiscalYearKeyTests {
     private static ScoringConceptValue TenK(string date, decimal netIncome) =>
-        new("NetIncomeLoss", netIncome, DateOnly.Parse(date), 1, (int)FilingType.TenK);
+        new("NetIncomeLoss", netIncome, DateOnly.Parse(date), 1, (int)FilingType.TenK, "usd");
 
     private static List<int> Years(ScoringService.GroupedScoringData grouped) =>
         grouped.AnnualByYear.Keys.OrderBy(y => y).ToList();

@@ -241,6 +241,11 @@ public sealed class DbmInMemoryService : IDbmService {
         Task.FromResult(Result<IReadOnlyCollection<BatchScoringConceptValue>>.Success(
             _data.GetAllScoringDataPoints(conceptNames, 5, asOfDate)));
 
+    public Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
+        string[] conceptNames, int yearLimit, DateOnly asOfDate, CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyCollection<BatchScoringConceptValue>>.Success(
+            _data.GetAllScoringDataPoints(conceptNames, yearLimit, asOfDate)));
+
     public Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllLatestPrices(CancellationToken ct) =>
         Task.FromResult(Result<IReadOnlyCollection<LatestPrice>>.Success(
             _data.GetAllLatestPrices()));

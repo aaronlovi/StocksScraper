@@ -91,6 +91,10 @@ public interface IDbmService {
     // Batch scoring data as of a historical date: only filings accepted by that date are used
     Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
         string[] conceptNames, DateOnly asOfDate, CancellationToken ct);
+
+    // The same, with a configurable 10-K limit (the shared scoring core reads 6, SharedScoringInputs.AnnualReportLimit)
+    Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
+        string[] conceptNames, int yearLimit, DateOnly asOfDate, CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllLatestPrices(CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllPricesNearDate(DateOnly targetDate, CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetPricesNearDateForTickers(

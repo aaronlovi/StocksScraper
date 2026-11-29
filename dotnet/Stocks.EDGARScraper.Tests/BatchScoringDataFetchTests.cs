@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,6 +138,79 @@ public class BatchScoringDataFetchTests {
         Assert.True(company1Dates.Count <= 5, $"Expected at most 5 distinct dates for company 1, got {company1Dates.Count}");
         // The oldest date (2019-09-28) should be excluded
         Assert.DoesNotContain(new DateOnly(2019, 9, 28), company1Dates);
+    }
+
+    [Fact]
+    public async Task GetAllScoringDataPoints_WhenTheLimitIsSix_IncludesTheSixthTenK() {
+        await SeedAll();
+
+        Result<IReadOnlyCollection<BatchScoringConceptValue>> result =
+            await _dbm.GetAllScoringDataPoints(TestConceptNames, 6, _ct);
+        Assert.True(result.IsSuccess);
+
+        var company1Dates = new HashSet<DateOnly>();
+        foreach (BatchScoringConceptValue v in result.Value!) {
+            if (v.CompanyId == 1)
+                company1Dates.Add(v.ReportDate);
+        }
+        Assert.Equal(6, company1Dates.Count);
+        Assert.Contains(new DateOnly(2019, 9, 28), company1Dates);
+    }
+
+    [Fact]
+    public async Task GetAllScoringDataPointsAsOf_WhenGivenALimitOfSix_IncludesTheSixthAcceptedTenK() {
+        await SeedTaxonomyConcepts();
+        await _dbm.BulkInsertCompanies([new Company(5, 555555, "EDGAR")], _ct);
+        var submissions = new List<Submission>();
+        var dataPoints = new List<DataPoint>();
+        for (int i = 0; i < 7; i++) {
+            var reportDate = new DateOnly(2018 + i, 12, 31);
+            ulong submissionId = 500 + (ulong)i;
+            DateTime accepted = reportDate.AddDays(60).ToDateTime(TimeOnly.MinValue);
+            submissions.Add(new Submission(submissionId, 5, $"0005-{i}", FilingType.TenK, FilingCategory.Annual, reportDate, accepted));
+            dataPoints.Add(new DataPoint(5000 + (ulong)i, 5, "Assets", "ref", new DatePair(reportDate, reportDate), 1_000m, UsdUnit, reportDate.AddDays(60), submissionId, 3));
+        }
+        await _dbm.BulkInsertSubmissions(submissions, _ct);
+        await _dbm.BulkInsertDataPoints(dataPoints, _ct);
+
+        // As of 2025-01-31 the 2024 10-K (accepted 2025-03-01) isn't public: 2018..2023 are the six newest
+        Result<IReadOnlyCollection<BatchScoringConceptValue>> six =
+            await _dbm.GetAllScoringDataPointsAsOf(TestConceptNames, 6, new DateOnly(2025, 1, 31), _ct);
+        Result<IReadOnlyCollection<BatchScoringConceptValue>> five =
+            await _dbm.GetAllScoringDataPointsAsOf(TestConceptNames, new DateOnly(2025, 1, 31), _ct);
+        Assert.True(six.IsSuccess);
+        Assert.True(five.IsSuccess);
+
+        var sixDates = new SortedSet<DateOnly>();
+        foreach (BatchScoringConceptValue v in six.Value!)
+            sixDates.Add(v.ReportDate);
+        var fiveDates = new SortedSet<DateOnly>();
+        foreach (BatchScoringConceptValue v in five.Value!)
+            fiveDates.Add(v.ReportDate);
+        Assert.Equal(6, sixDates.Count);
+        Assert.Equal(new DateOnly(2018, 12, 31), sixDates.Min);
+        Assert.Equal(new DateOnly(2023, 12, 31), sixDates.Max);
+        Assert.Equal(5, fiveDates.Count);
+        Assert.Equal(new DateOnly(2019, 12, 31), fiveDates.Min);
+    }
+
+    [Fact]
+    public async Task GetAllScoringDataPoints_WhenFactsHaveUnits_ReturnsEachUnitLowerCase() {
+        await SeedAll();
+        await _dbm.BulkInsertCompanies([new Company(4, 49938, "EDGAR")], _ct);
+        await _dbm.BulkInsertSubmissions([
+            new Submission(400, 4, "0004-400", FilingType.TenK, FilingCategory.Annual, new DateOnly(2024, 12, 31), null),
+        ], _ct);
+        await _dbm.BulkInsertDataPoints([
+            new DataPoint(9000, 4, "Assets", "ref", new DatePair(new DateOnly(2024, 12, 31), new DateOnly(2024, 12, 31)), 900_000m, new DataPointUnit(7, "CAD"), new DateOnly(2025, 2, 20), 400, 3),
+        ], _ct);
+
+        Result<IReadOnlyCollection<BatchScoringConceptValue>> result =
+            await _dbm.GetAllScoringDataPoints(TestConceptNames, _ct);
+        Assert.True(result.IsSuccess);
+
+        foreach (BatchScoringConceptValue v in result.Value!)
+            Assert.Equal(v.CompanyId == 4 ? "cad" : "usd", v.Unit);
     }
 
     [Fact]

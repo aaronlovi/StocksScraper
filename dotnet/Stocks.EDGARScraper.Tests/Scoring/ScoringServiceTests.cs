@@ -1312,16 +1312,16 @@ public class ScoringServiceTests {
         // 2 years of 10-K data + 1 more recent 10-Q
         var values = new List<ScoringConceptValue> {
             // 10-K 2023
-            new("StockholdersEquity", 400_000_000m, new DateOnly(2023, 12, 31), 1, 1),
-            new("RetainedEarningsAccumulatedDeficit", 200_000_000m, new DateOnly(2023, 12, 31), 2, 1),
-            new("NetIncomeLoss", 50_000_000m, new DateOnly(2023, 12, 31), 1, 1),
+            new("StockholdersEquity", 400_000_000m, new DateOnly(2023, 12, 31), 1, 1, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 200_000_000m, new DateOnly(2023, 12, 31), 2, 1, "usd"),
+            new("NetIncomeLoss", 50_000_000m, new DateOnly(2023, 12, 31), 1, 1, "usd"),
             // 10-K 2024
-            new("StockholdersEquity", 500_000_000m, new DateOnly(2024, 12, 31), 1, 1),
-            new("RetainedEarningsAccumulatedDeficit", 250_000_000m, new DateOnly(2024, 12, 31), 2, 1),
-            new("NetIncomeLoss", 60_000_000m, new DateOnly(2024, 12, 31), 1, 1),
+            new("StockholdersEquity", 500_000_000m, new DateOnly(2024, 12, 31), 1, 1, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 250_000_000m, new DateOnly(2024, 12, 31), 2, 1, "usd"),
+            new("NetIncomeLoss", 60_000_000m, new DateOnly(2024, 12, 31), 1, 1, "usd"),
             // 10-Q 2025 Q1 (most recent)
-            new("StockholdersEquity", 520_000_000m, new DateOnly(2025, 3, 31), 1, 2),
-            new("RetainedEarningsAccumulatedDeficit", 270_000_000m, new DateOnly(2025, 3, 31), 2, 2),
+            new("StockholdersEquity", 520_000_000m, new DateOnly(2025, 3, 31), 1, 2, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 270_000_000m, new DateOnly(2025, 3, 31), 2, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -1343,10 +1343,10 @@ public class ScoringServiceTests {
     [Fact]
     public void GroupAndPartitionData_TenKOnly_IdenticalToPreviousBehavior() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 400_000_000m, new DateOnly(2023, 12, 31), 1, 1),
-            new("RetainedEarningsAccumulatedDeficit", 200_000_000m, new DateOnly(2023, 12, 31), 2, 1),
-            new("StockholdersEquity", 500_000_000m, new DateOnly(2024, 12, 31), 1, 1),
-            new("RetainedEarningsAccumulatedDeficit", 250_000_000m, new DateOnly(2024, 12, 31), 2, 1),
+            new("StockholdersEquity", 400_000_000m, new DateOnly(2023, 12, 31), 1, 1, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 200_000_000m, new DateOnly(2023, 12, 31), 2, 1, "usd"),
+            new("StockholdersEquity", 500_000_000m, new DateOnly(2024, 12, 31), 1, 1, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 250_000_000m, new DateOnly(2024, 12, 31), 2, 1, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -1361,7 +1361,7 @@ public class ScoringServiceTests {
     [Fact]
     public void GroupAndPartitionData_TenQOnly_NoAnnualData() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 300_000_000m, new DateOnly(2025, 3, 31), 1, 2),
+            new("StockholdersEquity", 300_000_000m, new DateOnly(2025, 3, 31), 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -1982,9 +1982,9 @@ public class ScoringServiceTests {
     public void LatestTenKFallback_SparseTenQ_DebtComesFromTenK() {
         // CAT-shaped: the 10-Q carries equity only; the 10-K reports long-term debt.
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, TenKDate, 1, 1),
-            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1),
-            new("StockholdersEquity", 1100m, TenQDate, 1, 2),
+            new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
+            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1, "usd"),
+            new("StockholdersEquity", 1100m, TenQDate, 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -1996,10 +1996,10 @@ public class ScoringServiceTests {
     [Fact]
     public void LatestTenKFallback_TenQWithOwnDebt_NoFallback() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, TenKDate, 1, 1),
-            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1),
-            new("StockholdersEquity", 1100m, TenQDate, 1, 2),
-            new("LongTermDebt", 2500m, TenQDate, 1, 2),
+            new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
+            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1, "usd"),
+            new("StockholdersEquity", 1100m, TenQDate, 1, 2, "usd"),
+            new("LongTermDebt", 2500m, TenQDate, 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -2013,10 +2013,10 @@ public class ScoringServiceTests {
         // 10-Q has L&SE but no Liabilities and no direct equity: equity is not derivable.
         // The whole equity group comes from the 10-K; the 10-Q's L&SE is not mixed in.
         var values = new List<ScoringConceptValue> {
-            new("LiabilitiesAndStockholdersEquity", 5000m, TenKDate, 1, 1),
-            new("Liabilities", 3000m, TenKDate, 1, 1),
-            new("MinorityInterest", 100m, TenKDate, 1, 1),
-            new("LiabilitiesAndStockholdersEquity", 9000m, TenQDate, 1, 2),
+            new("LiabilitiesAndStockholdersEquity", 5000m, TenKDate, 1, 1, "usd"),
+            new("Liabilities", 3000m, TenKDate, 1, 1, "usd"),
+            new("MinorityInterest", 100m, TenKDate, 1, 1, "usd"),
+            new("LiabilitiesAndStockholdersEquity", 9000m, TenQDate, 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -2028,11 +2028,11 @@ public class ScoringServiceTests {
     [Fact]
     public void LatestTenKFallback_TenQEquityDerivable_EquityGroupKept() {
         var values = new List<ScoringConceptValue> {
-            new("Assets", 5000m, TenKDate, 2, 1),
-            new("Liabilities", 3000m, TenKDate, 1, 1),
-            new("MinorityInterest", 100m, TenKDate, 1, 1),
-            new("Assets", 6000m, TenQDate, 2, 2),
-            new("Liabilities", 3500m, TenQDate, 1, 2),
+            new("Assets", 5000m, TenKDate, 2, 1, "usd"),
+            new("Liabilities", 3000m, TenKDate, 1, 1, "usd"),
+            new("MinorityInterest", 100m, TenKDate, 1, 1, "usd"),
+            new("Assets", 6000m, TenQDate, 2, 2, "usd"),
+            new("Liabilities", 3500m, TenQDate, 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -2044,13 +2044,13 @@ public class ScoringServiceTests {
     [Fact]
     public void LatestTenKFallback_IndividualFieldsFilledWhenMissing_SharesNot() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, TenKDate, 1, 1),
-            new("Goodwill", 200m, TenKDate, 2, 1),
-            new("IntangibleAssetsNetExcludingGoodwill", 50m, TenKDate, 2, 1),
-            new("RetainedEarningsAccumulatedDeficit", 400m, TenKDate, 1, 1),
-            new("CommonStockSharesOutstanding", 77m, TenKDate, 1, 1),
-            new("StockholdersEquity", 1100m, TenQDate, 1, 2),
-            new("Goodwill", 210m, TenQDate, 2, 2),
+            new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
+            new("Goodwill", 200m, TenKDate, 2, 1, "usd"),
+            new("IntangibleAssetsNetExcludingGoodwill", 50m, TenKDate, 2, 1, "usd"),
+            new("RetainedEarningsAccumulatedDeficit", 400m, TenKDate, 1, 1, "usd"),
+            new("CommonStockSharesOutstanding", 77m, TenKDate, 1, 1, "shares"),
+            new("StockholdersEquity", 1100m, TenQDate, 1, 2, "usd"),
+            new("Goodwill", 210m, TenQDate, 2, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -2064,9 +2064,9 @@ public class ScoringServiceTests {
     [Fact]
     public void LatestTenKFallback_DurationConceptsNotFilled() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, TenKDate, 1, 1),
-            new("NetIncomeLoss", 300m, TenKDate, 1, 1),
-            new("StockholdersEquity", 1100m, TenQDate, 1, 2),
+            new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
+            new("NetIncomeLoss", 300m, TenKDate, 1, 1, "usd"),
+            new("StockholdersEquity", 1100m, TenQDate, 1, 2, "usd"),
         };
 
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
@@ -2077,9 +2077,9 @@ public class ScoringServiceTests {
     [Fact]
     public void LatestTenKFallback_SparseTenQ_DebtToEquityUsesTenKDebt() {
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, TenKDate, 1, 1),
-            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1),
-            new("StockholdersEquity", 1000m, TenQDate, 1, 2),
+            new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
+            new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1, "usd"),
+            new("StockholdersEquity", 1000m, TenQDate, 1, 2, "usd"),
         };
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
         var annual = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();

@@ -1,0 +1,55 @@
+namespace Stocks.Persistence.Services.Scoring;
+
+/// <summary>
+/// What EDGAR fetches for the shared scoring core (stocks-scoring-core; Shared Scoring LLD 14.2, E3a): today's scoring
+/// concepts plus the core's new inputs, over up to six 10-K dates. Today's <see cref="ScoringService"/> keeps its own
+/// list and limit until the switch (E6a), since adding concepts changes which 10-K dates qualify.
+/// </summary>
+public static class SharedScoringInputs {
+    /// <summary>
+    /// The newest 10-K dates fetched per company: the core's five-year window plus one older sheet for the oldest
+    /// year's opening equity (W-1; LLD 6.1, 6.5).
+    /// </summary>
+    public const int AnnualReportLimit = 6;
+
+    /// <summary>The concepts the core reads that today's scoring doesn't fetch.</summary>
+    internal static readonly string[] NewConceptNames = [
+        // Reported operating cash flow (V1): the total, else continuing operations (V1b)
+        "NetCashProvidedByUsedInOperatingActivities",
+        "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+        // PP&E sales, the first non-zero of the three (the prototype's ProtoSale)
+        "ProceedsFromSaleOfPropertyPlantAndEquipment",
+        "ProceedsFromSaleOfProductiveAssets",
+        "ProceedsFromSaleOfOtherPropertyPlantAndEquipment",
+        // V5 financial scorecard (v5q26r3.py): NI to common and its checks
+        "NetIncomeLossAvailableToCommonStockholdersBasic",
+        "PreferredStockDividendsIncomeStatementImpact",
+        "EarningsPerShareDiluted",
+        "EarningsPerShareBasic",
+        "WeightedAverageNumberOfDilutedSharesOutstanding",
+        // V5: preferred value and separate-account assets (FI-5, FI-6)
+        "PreferredStockValue",
+        "SeparateAccountAssets",
+        // V5: gains on businesses and assets sold
+        "GainLossOnSaleOfBusiness",
+        "DisposalGroupNotDiscontinuedOperationGainLossOnDisposal",
+        "GainLossOnSaleOfPropertyPlantEquipment",
+        "GainLossOnDispositionOfAssets1",
+        "GainLossOnDispositionOfAssets",
+        // Accumulated OCI, excluded from economic earnings for some financial groups (Q-16)
+        "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+    ];
+
+    /// <summary>
+    /// Every concept the core path fetches: today's <see cref="ScoringService.AllConceptNames"/>, then
+    /// <see cref="NewConceptNames"/> (the two don't overlap; a test checks it).
+    /// </summary>
+    public static readonly string[] ConceptNames = Concat(ScoringService.AllConceptNames, NewConceptNames);
+
+    private static string[] Concat(string[] first, string[] second) {
+        var names = new string[first.Length + second.Length];
+        first.CopyTo(names, 0);
+        second.CopyTo(names, first.Length);
+        return names;
+    }
+}

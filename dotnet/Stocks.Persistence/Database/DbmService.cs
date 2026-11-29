@@ -480,13 +480,17 @@ public sealed class DbmService : IDisposable, IDbmService {
         }
     }
 
+    public Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
+        string[] conceptNames, DateOnly asOfDate, CancellationToken ct) =>
+        GetAllScoringDataPointsAsOf(conceptNames, 5, asOfDate, ct);
+
     public async Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
-        string[] conceptNames, DateOnly asOfDate, CancellationToken ct) {
-        var stmt = new GetAllScoringDataPointsStmt(conceptNames, 5, asOfDate);
+        string[] conceptNames, int yearLimit, DateOnly asOfDate, CancellationToken ct) {
+        var stmt = new GetAllScoringDataPointsStmt(conceptNames, yearLimit, asOfDate);
         DbStmtResult res = await _exec.ExecuteQueryWithRetry(stmt, ct);
         if (res.IsSuccess) {
-            _logger.LogInformation("GetAllScoringDataPointsAsOf success - AsOfDate: {AsOfDate}, Num results: {NumResults}",
-                asOfDate, stmt.Results.Count);
+            _logger.LogInformation("GetAllScoringDataPointsAsOf success - AsOfDate: {AsOfDate}, YearLimit: {YearLimit}, Num results: {NumResults}",
+                asOfDate, yearLimit, stmt.Results.Count);
             return Result<IReadOnlyCollection<BatchScoringConceptValue>>.Success(stmt.Results);
         } else {
             _logger.LogWarning("GetAllScoringDataPointsAsOf failed with error {Error}", res.ErrorMessage);

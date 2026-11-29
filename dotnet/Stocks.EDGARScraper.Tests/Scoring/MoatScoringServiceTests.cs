@@ -713,10 +713,10 @@ public class MoatScoringServiceTests {
     public void InterestCoverage_SparseTenQWithTenKDebt_NotDebtFree() {
         // CAT-shaped: after the latest-10-K fallback the snapshot carries the 10-K debt.
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1),
-            new("LongTermDebtNoncurrent", 3000m, new DateOnly(2025, 12, 31), 1, 1),
-            new("OperatingIncomeLoss", 400m, new DateOnly(2025, 12, 31), 1, 1),
-            new("StockholdersEquity", 1100m, new DateOnly(2026, 6, 30), 1, 2),
+            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("LongTermDebtNoncurrent", 3000m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("OperatingIncomeLoss", 400m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("StockholdersEquity", 1100m, new DateOnly(2026, 6, 30), 1, 2, "usd"),
         };
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
         var annual = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
@@ -735,11 +735,11 @@ public class MoatScoringServiceTests {
     public void LatestTenKFallback_TenQWithOnlyCreditLine_StillGetsTenKLongTermDebt() {
         // AMN-shaped: the 10-Q tags only LongTermLineOfCredit; the 10-K's LongTermDebt must still fill.
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1),
-            new("LongTermDebt", 1056m, new DateOnly(2025, 12, 31), 1, 1),
-            new("LongTermLineOfCredit", 25m, new DateOnly(2025, 12, 31), 1, 1),
-            new("StockholdersEquity", 1000m, new DateOnly(2026, 6, 30), 1, 2),
-            new("LongTermLineOfCredit", 0m, new DateOnly(2026, 6, 30), 1, 2),
+            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("LongTermDebt", 1056m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("LongTermLineOfCredit", 25m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("StockholdersEquity", 1000m, new DateOnly(2026, 6, 30), 1, 2, "usd"),
+            new("LongTermLineOfCredit", 0m, new DateOnly(2026, 6, 30), 1, 2, "usd"),
         };
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
 
@@ -751,9 +751,9 @@ public class MoatScoringServiceTests {
     public void InterestCoverage_SparseTenQWithTenKCurrentDebtOnly_NotDebtFree() {
         // The debt group copied from the 10-K includes the current/short-term debt concepts.
         var values = new List<ScoringConceptValue> {
-            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1),
-            new("ShortTermBorrowings", 200m, new DateOnly(2025, 12, 31), 1, 1),
-            new("StockholdersEquity", 1100m, new DateOnly(2026, 6, 30), 1, 2),
+            new("StockholdersEquity", 1000m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("ShortTermBorrowings", 200m, new DateOnly(2025, 12, 31), 1, 1, "usd"),
+            new("StockholdersEquity", 1100m, new DateOnly(2026, 6, 30), 1, 2, "usd"),
         };
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
         Assert.Equal(200m, grouped.MostRecentSnapshot["ShortTermBorrowings"]);

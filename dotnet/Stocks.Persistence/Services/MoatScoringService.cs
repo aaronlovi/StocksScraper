@@ -579,7 +579,7 @@ public class MoatScoringService {
                 list = new List<ScoringConceptValue>();
                 dataByCompany[bv.CompanyId] = list;
             }
-            list.Add(new ScoringConceptValue(bv.ConceptName, bv.Value, bv.ReportDate, bv.BalanceTypeId, bv.FilingTypeId));
+            list.Add(new ScoringConceptValue(bv.ConceptName, bv.Value, bv.ReportDate, bv.BalanceTypeId, bv.FilingTypeId, bv.Unit));
         }
 
         // 7. Compute moat scores for each company

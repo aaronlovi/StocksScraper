@@ -548,7 +548,7 @@ public sealed class DbmInMemoryData {
             }
 
             foreach (var entry in bestByKey)
-                results.Add(new ScoringConceptValue(entry.Key.conceptName, entry.Value.point.Value, entry.Value.reportDate, entry.Value.balanceTypeId, entry.Value.filingTypeId));
+                results.Add(new ScoringConceptValue(entry.Key.conceptName, entry.Value.point.Value, entry.Value.reportDate, entry.Value.balanceTypeId, entry.Value.filingTypeId, entry.Value.point.Units.UnitNameNormalized));
         }
 
         // Sort by report_date DESC, then concept name
@@ -688,7 +688,8 @@ public sealed class DbmInMemoryData {
                     entry.Value.point.Value,
                     entry.Value.reportDate,
                     entry.Value.balanceTypeId,
-                    entry.Value.filingTypeId));
+                    entry.Value.filingTypeId,
+                    entry.Value.point.Units.UnitNameNormalized));
             }
         }
 

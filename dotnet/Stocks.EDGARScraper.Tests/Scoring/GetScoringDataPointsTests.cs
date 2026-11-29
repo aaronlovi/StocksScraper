@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -68,6 +68,24 @@ public class GetScoringDataPointsTests {
         var list = new List<ScoringConceptValue>(values);
         Assert.Contains(list, v => v.ConceptName == "StockholdersEquity" && v.Value == 500_000_000m);
         Assert.Contains(list, v => v.ConceptName == "RetainedEarningsAccumulatedDeficit" && v.Value == 100_000_000m);
+    }
+
+    [Fact]
+    public async Task GetScoringDataPoints_WhenCalled_ReturnsEachFactsUnitLowerCase() {
+        await SeedCompanyAndTaxonomy();
+
+        var reportDate = new DateOnly(2024, 9, 28);
+        await _dbm.BulkInsertSubmissions([
+            new Submission(10, CompanyId, "ref-1", FilingType.TenK, FilingCategory.Annual, reportDate, null)
+        ], _ct);
+        await _dbm.BulkInsertDataPoints([MakeDataPoint(1000, 10, 100, 500_000_000m, reportDate, reportDate)], _ct);
+
+        Result<IReadOnlyCollection<ScoringConceptValue>> result = await _dbm.GetScoringDataPoints(
+            CompanyId, ["StockholdersEquity"], _ct);
+
+        Assert.True(result.IsSuccess);
+        ScoringConceptValue value = Assert.Single(result.Value!);
+        Assert.Equal("usd", value.Unit);
     }
 
     [Fact]

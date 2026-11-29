@@ -40,6 +40,6 @@ public record CompanyScoreSummary(
     int? SicCode = null,
     string? SicDescription = null,
     SharedScoreFields? Shared = null) {
-    /// <summary>SIC 6000-6499 (<see cref="IndustryClassification"/>). Report reads fill the SIC; scoring does not.</summary>
-    public bool IsFinancial => IndustryClassification.IsFinancial(SicCode);
+    /// <summary>A SIC in the financial group map (<see cref="FinancialGroupMap.IsFinancial"/>). Report reads fill the SIC; scoring does not.</summary>
+    public bool IsFinancial => FinancialGroupMap.IsFinancial(SicCode);
 }

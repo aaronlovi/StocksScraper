@@ -100,7 +100,7 @@ internal static class ScoreSnapshotCsv {
         sb.Append(',');
         if (sicCode.HasValue)
             sb.Append(sicCode.Value.ToString(CultureInfo.InvariantCulture));
-        sb.Append(',').Append(IndustryClassification.IsFinancial(sicCode) ? '1' : '0');
+        sb.Append(',').Append(FinancialGroupMap.IsFinancial(sicCode) ? '1' : '0');
     }
 
     private static void AppendNumbers(StringBuilder sb, decimal?[] values) {

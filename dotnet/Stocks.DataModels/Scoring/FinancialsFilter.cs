@@ -2,7 +2,7 @@ using System;
 
 namespace Stocks.DataModels.Scoring;
 
-/// <summary>Report filter on the financials flag (<see cref="IndustryClassification.IsFinancial"/>).</summary>
+/// <summary>Report filter on the financials flag (<see cref="FinancialGroupMap.IsFinancial"/>).</summary>
 public enum FinancialsFilter {
     All,
     Only,
@@ -12,8 +12,8 @@ public enum FinancialsFilter {
 public static class FinancialsFilters {
     /// <summary>True when a company with this SIC code passes the filter. A null code is not financial.</summary>
     public static bool Matches(this FinancialsFilter filter, int? sicCode) => filter switch {
-        FinancialsFilter.Only => IndustryClassification.IsFinancial(sicCode),
-        FinancialsFilter.Exclude => !IndustryClassification.IsFinancial(sicCode),
+        FinancialsFilter.Only => FinancialGroupMap.IsFinancial(sicCode),
+        FinancialsFilter.Exclude => !FinancialGroupMap.IsFinancial(sicCode),
         _ => true,
     };
 

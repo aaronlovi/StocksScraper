@@ -1,11 +1,12 @@
 namespace Stocks.DataModels.Scoring;
 
 /// <summary>
+/// The SIC range behind the moat's financing-total net cash flow (E5), until E6b retires it. Since E6a the
+/// reports' financials flag and filter follow <see cref="FinancialGroupMap"/> instead.
 /// Classifies companies by SEC SIC code. Financial = SIC 6000-6499: banks and savings
 /// institutions, non-bank lenders, brokers and dealers, insurance carriers and agents
 /// (docs/sic-financials-flag/requirements.md, section 4.2). REITs (6798), real estate
-/// (65xx) and blank checks (6770) are not financials. This is the only copy of the range:
-/// SQL statements bind <see cref="FinancialSicMin"/> and <see cref="FinancialSicMax"/>.
+/// (65xx) and blank checks (6770) are not financials. Only <see cref="NetCashFlowBasisFor"/> still reads it.
 /// </summary>
 public static class IndustryClassification {
     public const int FinancialSicMin = 6000;

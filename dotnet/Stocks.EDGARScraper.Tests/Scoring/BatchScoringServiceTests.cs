@@ -197,7 +197,7 @@ public class BatchScoringServiceTests {
         foreach (CompanyScoreDetail d in details.Value) {
             CompanyScoreSummary expected = summaryById[d.Summary.CompanyId];
             Assert.Equal(expected with { ComputedAt = d.Summary.ComputedAt }, d.Summary);
-            Assert.Equal(15, d.Checks.Count);
+            Assert.Equal(16, d.Checks.Count);
             int passes = 0;
             int computable = 0;
             foreach (ScoringCheck check in d.Checks) {
@@ -221,12 +221,13 @@ public class BatchScoringServiceTests {
         Assert.True(details.IsSuccess);
 
         foreach (CompanyScoreDetail d in details.Value!) {
-            Assert.Equal(ScoringCheckResults.Encode(d.Checks), d.Summary.CheckResults);
+            // E6a: the shared core's encoding, a scorecard letter then the 16 checks
+            Assert.Equal("O" + ScoringCheckResults.Encode(d.Checks), d.Summary.CheckResults);
             string stored = d.Summary.CheckResults!;
-            Assert.Equal(15, stored.Length);
+            Assert.Equal(17, stored.Length);
             int passes = 0;
             int computable = 0;
-            foreach (char c in stored) {
+            foreach (char c in stored[1..]) {
                 if (c == 'P') passes++;
                 if (c != 'N') computable++;
             }
@@ -431,9 +432,9 @@ public class BatchScoringServiceTests {
     }
 
     [Fact]
-    public async Task E5_Batch_FinancialUsesFinancingTotal_OthersUseChains() {
-        // Same data for both; the financing total (+100M, e.g. deposit growth) leaves the
-        // bank's NCF: 120M - 100M = 20M. The manufacturer keeps the chain NCF of 120M.
+    public async Task Batch_WhenABankHasAFinancingTotal_KeepsTheChainNcfOnTheBankScorecard() {
+        // E5 is retired (Q-14, E6a): the financing total no longer enters a bank's NCF; the
+        // bank's SIC picks the bank scorecard instead. Both keep the chain NCF of 120M.
         await SeedTaxonomyConcepts();
         await SeedCompanyWithScoringData(1, 111, "Bank", "BANK", "NYSE", 5);
         await SeedCompanyWithScoringData(2, 222, "Maker", "MAKE", "NYSE", 5);
@@ -449,12 +450,14 @@ public class BatchScoringServiceTests {
         var byId = new Dictionary<ulong, CompanyScoreSummary>();
         foreach (CompanyScoreSummary s in result.Value!)
             byId[s.CompanyId] = s;
-        Assert.Equal(20_000_000m, byId[1].AverageNetCashFlow);
+        Assert.Equal(120_000_000m, byId[1].AverageNetCashFlow);
         Assert.Equal(120_000_000m, byId[2].AverageNetCashFlow);
+        Assert.StartsWith("B", byId[1].CheckResults);
+        Assert.StartsWith("O", byId[2].CheckResults);
     }
 
     [Fact]
-    public async Task E5_Single_FinancialUsesFinancingTotal() {
+    public async Task Single_WhenABankHasAFinancingTotal_KeepsTheChainNcf() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithScoringData(1, 111, "Bank", "BANK", "NYSE", 5);
         await SeedFinancingTotal(1, 5, 100_000_000m);
@@ -464,7 +467,8 @@ public class BatchScoringServiceTests {
         Result<ScoringResult> result = await service.ComputeScore(1, _ct);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(20_000_000m, result.Value!.Metrics.AverageNetCashFlow);
+        Assert.Equal(120_000_000m, result.Value!.Metrics.AverageNetCashFlow);
+        Assert.Equal(16, result.Value.Scorecard.Count);
     }
 
     [Fact]

@@ -24,6 +24,15 @@ public static class FinancialGroupMap {
     /// <summary>Investment companies: asset-backed issuers (6189), commodity contract dealers (6221), other investors (6799).</summary>
     public static readonly int[] InvestmentSics = [6189, 6221, 6799];
 
+    /// <summary>Every mapped code, banks first; what the reports' financials filter binds in SQL.</summary>
+    public static readonly int[] AllSics = ConcatAll(BankSics, LenderSics, InsurerSics, InvestmentSics);
+
+    /// <summary>
+    /// Whether a company is a financial: its SIC maps to a group, so it is scored on a financial scorecard. The reports'
+    /// badges and financials filter and the backtest's use this (E6a), so they match the scorecard used.
+    /// </summary>
+    public static bool IsFinancial(int? sicCode) => ForSic(sicCode) != FinancialGroup.None;
+
     /// <summary>The financial group of a SIC code; <see cref="FinancialGroup.None"/> when it isn't mapped or is null.</summary>
     public static FinancialGroup ForSic(int? sicCode) {
         if (sicCode is not int sic)
@@ -47,4 +56,17 @@ public static class FinancialGroupMap {
         group is FinancialGroup.Bank or FinancialGroup.Lender or FinancialGroup.Insurer;
 
     private static bool Contains(int[] codes, int sic) => Array.IndexOf(codes, sic) >= 0;
+
+    private static int[] ConcatAll(params int[][] lists) {
+        int count = 0;
+        foreach (int[] list in lists)
+            count += list.Length;
+        var all = new int[count];
+        int offset = 0;
+        foreach (int[] list in lists) {
+            list.CopyTo(all, offset);
+            offset += list.Length;
+        }
+        return all;
+    }
 }

@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using InnoAndLogic.Scoring.Rules.Evaluation;
 using Microsoft.Extensions.Logging;
 using Stocks.DataModels;
 using Stocks.DataModels.Enums;
 using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
+using Stocks.Persistence.Services.Scoring;
 using Stocks.Shared;
 using Stocks.Shared.Models;
 
@@ -388,8 +390,9 @@ public class ScoringService {
         // 1. Fetch all scoring data points in one query
         _logger?.LogInformation("Fetching scoring data points (as of {AsOfDate})...", asOfDate?.ToString() ?? "now");
         Result<IReadOnlyCollection<BatchScoringConceptValue>> dataResult = asOfDate.HasValue
-            ? await _dbmService.GetAllScoringDataPointsAsOf(AllConceptNames, asOfDate.Value, ct)
-            : await _dbmService.GetAllScoringDataPoints(AllConceptNames, ct);
+            ? await _dbmService.GetAllScoringDataPointsAsOf(
+                SharedScoringInputs.ConceptNames, SharedScoringInputs.AnnualReportLimit, asOfDate.Value, ct)
+            : await _dbmService.GetAllScoringDataPoints(SharedScoringInputs.ConceptNames, SharedScoringInputs.AnnualReportLimit, ct);
         if (dataResult.IsFailure || dataResult.Value is null)
             return Result<IReadOnlyCollection<CompanyScoreDetail>>.Failure(
                 ErrorCodes.GenericError, "Failed to fetch batch scoring data points.");
@@ -414,12 +417,12 @@ public class ScoringService {
                 ErrorCodes.GenericError, "Failed to fetch company tickers.");
         _logger?.LogInformation("Fetched {Count} company tickers", tickersResult.Value.Count);
 
-        // 3b. Financial companies (SIC 6000-6499) take the financing-total NCF (E5)
-        Result<HashSet<ulong>> financialsResult = await LoadFinancialCompanyIds(_dbmService, ct);
-        if (financialsResult.IsFailure || financialsResult.Value is null)
+        // 3b. SIC codes: each company's financial group, and so its scorecard (E5b)
+        Result<Dictionary<ulong, int>> sicsResult = await LoadSicByCompany(_dbmService, ct);
+        if (sicsResult.IsFailure || sicsResult.Value is null)
             return Result<IReadOnlyCollection<CompanyScoreDetail>>.Failure(
                 ErrorCodes.GenericError, "Failed to fetch company SIC codes.");
-        HashSet<ulong> financialIds = financialsResult.Value;
+        Dictionary<ulong, int> sicByCompany = sicsResult.Value;
 
         // 4. Fetch company names (company_id → name)
         _logger?.LogInformation("Fetching company names...");
@@ -464,37 +467,22 @@ public class ScoringService {
             list.Add(new ScoringConceptValue(bv.ConceptName, bv.Value, bv.ReportDate, bv.BalanceTypeId, bv.FilingTypeId, bv.Unit));
         }
 
-        // 7. Compute scores for each company
+        // 7. Score each company on the shared core (E6a)
         _logger?.LogInformation("Scoring {Count} companies...", dataByCompany.Count);
         DateTime now = DateTime.UtcNow;
+        DateOnly scoringDate = asOfDate ?? DateOnly.FromDateTime(now);
         var results = new List<CompanyScoreDetail>(dataByCompany.Count);
         int scored = 0;
+        int failed = 0;
+        int droppedFacts = 0;
         int logInterval = Math.Max(dataByCompany.Count / 10, 1);
 
-        foreach (var entry in dataByCompany) {
-            ulong companyId = entry.Key;
-            List<ScoringConceptValue> values = entry.Value;
-
-            // Group and partition data (annual vs most recent snapshot)
-            GroupedScoringData grouped = GroupAndPartitionData(values);
-
-            var rawDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
-            foreach (var yearEntry in grouped.AnnualByYear)
-                rawDataByYear[yearEntry.Key] = yearEntry.Value;
-
-            int yearsOfData = grouped.AnnualByYear.Count;
-
-            // Skip companies with no annual (10-K) data — can't produce meaningful scores
-            if (yearsOfData == 0)
+        foreach ((ulong companyId, List<ScoringConceptValue> values) in dataByCompany) {
+            // Skip companies with no annual (10-K) data, as before: no meaningful score
+            if (!HasTenK(values))
                 continue;
 
-            // Extract shares outstanding from most recent snapshot
-            long? sharesOutstanding = null;
-            decimal? sharesValue = ResolveField(grouped.MostRecentSnapshot, SharesChain, null);
-            if (sharesValue.HasValue)
-                sharesOutstanding = (long)sharesValue.Value;
-
-            // Look up ticker and price
+            long? sharesOutstanding = ResolveSharesOutstanding(values);
             decimal? pricePerShare = null;
             DateOnly? priceDate = null;
             string? ticker = null;
@@ -508,65 +496,39 @@ public class ScoringService {
                 }
             }
 
-            // Compute derived metrics
-            NetCashFlowBasis ncfBasis = financialIds.Contains(companyId)
-                ? NetCashFlowBasis.FinancingTotal
-                : NetCashFlowBasis.Chains;
-            DerivedMetrics metrics = ComputeDerivedMetrics(
-                rawDataByYear, grouped.MostRecentSnapshot, grouped.OldestRetainedEarnings,
-                pricePerShare, sharesOutstanding, grouped.BalanceTypes, ncfBasis);
-
-            // Evaluate checks
-            IReadOnlyList<ScoringCheck> scorecard = EvaluateChecks(metrics, yearsOfData);
-
-            int overallScore = 0;
-            int computableChecks = 0;
-            foreach (ScoringCheck check in scorecard) {
-                if (check.Result != ScoringCheckResult.NotAvailable) {
-                    computableChecks++;
-                    if (check.Result == ScoringCheckResult.Pass)
-                        overallScore++;
-                }
+            int? sicCode = sicByCompany.TryGetValue(companyId, out int sic) ? sic : null;
+            InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
+                companyId, values, sicCode, pricePerShare, priceDate, sharesOutstanding, scoringDate);
+            if (core.IsFailure) {
+                failed++;
+                _logger?.LogWarning("Company {CompanyId} not scored ({ErrorCode}): {Error}", companyId, core.ErrorCode, core.ErrorMessage);
+                continue;
             }
+            droppedFacts += core.Value!.Build.DroppedForeignCurrencyFacts;
 
-            // Look up CIK and name
-            string cik = "0";
-            if (companyLookup.TryGetValue(companyId, out Company? company))
-                cik = company.Cik.ToString();
-
+            string cik = companyLookup.TryGetValue(companyId, out Company? company) ? company.Cik.ToString() : "0";
             companyNameLookup.TryGetValue(companyId, out string? companyName);
 
-            decimal? maxBuyPrice = ComputeMaxBuyPrice(
-                metrics.BookValue, metrics.AverageNetCashFlow,
-                metrics.AverageOwnerEarnings, metrics.CurrentDividendsPaid,
-                sharesOutstanding);
-            decimal? percentageUpside = ComputePercentageUpside(maxBuyPrice, pricePerShare);
-
-            results.Add(new CompanyScoreDetail(new CompanyScoreSummary(
-                companyId, cik, companyName, ticker, exchange,
-                overallScore, computableChecks, yearsOfData,
-                metrics.BookValue, metrics.MarketCap,
-                metrics.DebtToEquityRatio, metrics.PriceToBookRatio, metrics.DebtToBookRatio,
-                metrics.AdjustedRetainedEarnings, metrics.AverageNetCashFlow,
-                metrics.AverageOwnerEarnings, metrics.AverageRoeCF, metrics.AverageRoeOE,
-                metrics.EstimatedReturnCF, metrics.EstimatedReturnOE,
-                pricePerShare, priceDate, sharesOutstanding,
-                metrics.CurrentDividendsPaid, maxBuyPrice, percentageUpside, now,
-                ScoringCheckResults.Encode(scorecard)), scorecard));
+            CompanyScoreSummary summary = ScoreMapping.ToSummary(companyId, cik, companyName, ticker, exchange,
+                pricePerShare, priceDate, sharesOutstanding, now, core.Value);
+            results.Add(new CompanyScoreDetail(summary, ScoreMapping.ToChecks(core.Value.Score)));
 
             scored++;
             if (scored % logInterval == 0)
                 _logger?.LogInformation("Scored {Scored}/{Total} companies", scored, dataByCompany.Count);
         }
 
+        if (failed > 0)
+            _logger?.LogWarning("{Failed} companies were not scored: the core rejected their input", failed);
+        _logger?.LogInformation("Dropped {Dropped} facts in a currency other than their company's reporting currency", droppedFacts);
         _logger?.LogInformation("Finished scoring {Count} companies", results.Count);
         return Result<IReadOnlyCollection<CompanyScoreDetail>>.Success(results);
     }
 
     public async Task<Result<ScoringResult>> ComputeScore(ulong companyId, CancellationToken ct) {
-        // 1. Get raw scoring data points
-        Result<IReadOnlyCollection<ScoringConceptValue>> dataResult =
-            await _dbmService.GetScoringDataPoints(companyId, AllConceptNames, ct);
+        // 1. Get raw scoring data points (the shared core's concepts, up to six 10-K dates)
+        Result<IReadOnlyCollection<ScoringConceptValue>> dataResult = await _dbmService.GetScoringDataPoints(
+            companyId, SharedScoringInputs.ConceptNames, SharedScoringInputs.AnnualReportLimit, ct);
         if (dataResult.IsFailure || dataResult.Value is null)
             return Result<ScoringResult>.Failure(ErrorCodes.GenericError, "Failed to fetch scoring data points.");
 
@@ -586,64 +548,71 @@ public class ScoringService {
         decimal? pricePerShare = latestPrice?.Close;
         DateOnly? priceDate = latestPrice?.PriceDate;
 
-        // 5. Group and partition raw data
-        GroupedScoringData grouped = GroupAndPartitionData(dataResult.Value);
-
-        // Build the IReadOnlyDictionary version (annual only, for rawDataByYear in result)
-        var rawDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
-        foreach (KeyValuePair<int, Dictionary<string, decimal>> entry in grouped.AnnualByYear)
-            rawDataByYear[entry.Key] = entry.Value;
-
-        int yearsOfData = grouped.AnnualByYear.Count;
-
-        // 6. Extract shares outstanding from most recent snapshot
-        long? sharesOutstanding = null;
-        decimal? sharesValue = ResolveField(grouped.MostRecentSnapshot, SharesChain, null);
-        if (sharesValue.HasValue)
-            sharesOutstanding = (long)sharesValue.Value;
-
-        // 7. Compute derived metrics (financials take the financing-total NCF, E5)
-        Result<NetCashFlowBasis> basisResult = await LoadNetCashFlowBasis(_dbmService, companyId, ct);
-        if (basisResult.IsFailure)
+        // 5. The SIC code: the company's financial group and scorecard (E5b)
+        Result<CompanySic?> sicResult = await _dbmService.GetCompanySic(companyId, ct);
+        if (sicResult.IsFailure)
             return Result<ScoringResult>.Failure(ErrorCodes.GenericError, "Failed to fetch the company's SIC code.");
-        DerivedMetrics metrics = ComputeDerivedMetrics(
-            rawDataByYear, grouped.MostRecentSnapshot, grouped.OldestRetainedEarnings,
-            pricePerShare, sharesOutstanding, grouped.BalanceTypes, basisResult.Value);
 
-        // 8. Evaluate the 15 checks
-        IReadOnlyList<ScoringCheck> scorecard = EvaluateChecks(metrics, yearsOfData);
+        // 6. Score on the shared core (E6a); the raw data by year stays for the page
+        GroupedScoringData grouped = GroupAndPartitionData(dataResult.Value);
+        var rawDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
+        foreach ((int year, Dictionary<string, decimal> yearData) in grouped.AnnualByYear)
+            rawDataByYear[year] = yearData;
 
-        // 9. Count scores
-        int overallScore = 0;
-        int computableChecks = 0;
-        foreach (ScoringCheck check in scorecard) {
-            if (check.Result != ScoringCheckResult.NotAvailable) {
-                computableChecks++;
-                if (check.Result == ScoringCheckResult.Pass)
-                    overallScore++;
-            }
-        }
+        long? sharesOutstanding = ResolveSharesOutstanding(grouped.MostRecentSnapshot);
+        InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
+            companyId, dataResult.Value, sicResult.Value?.SicCode, pricePerShare, priceDate, sharesOutstanding,
+            DateOnly.FromDateTime(DateTime.UtcNow));
+        if (core.IsFailure)
+            return Result<ScoringResult>.Failure(ErrorCodes.GenericError, $"Scoring failed ({core.ErrorCode}): {core.ErrorMessage}");
 
-        decimal? maxBuyPrice = ComputeMaxBuyPrice(
-            metrics.BookValue, metrics.AverageNetCashFlow,
-            metrics.AverageOwnerEarnings, metrics.CurrentDividendsPaid,
-            sharesOutstanding);
-        decimal? percentageUpside = ComputePercentageUpside(maxBuyPrice, pricePerShare);
-
+        ScoreResult score = core.Value!.Score;
         var result = new ScoringResult(
             rawDataByYear,
-            metrics,
-            scorecard,
-            overallScore,
-            computableChecks,
-            yearsOfData,
+            ScoreMapping.ToDerivedMetrics(score),
+            ScoreMapping.ToChecks(score),
+            score.Score,
+            score.ComputableChecks,
+            score.DisplayFigures.HistoryYears,
             pricePerShare,
             priceDate,
             sharesOutstanding,
-            maxBuyPrice,
-            percentageUpside);
+            score.MaxPrice,
+            score.PercentageUpside);
 
         return Result<ScoringResult>.Success(result);
+    }
+
+    /// <summary>Whether any fact comes from a 10-K: without one there is no annual year to score.</summary>
+    private static bool HasTenK(IReadOnlyCollection<ScoringConceptValue> values) {
+        foreach (ScoringConceptValue value in values) {
+            if (value.FilingTypeId == (int)FilingType.TenK)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>The share count for the market cap: the newest report's <see cref="SharesChain"/>, as before.</summary>
+    internal static long? ResolveSharesOutstanding(IReadOnlyCollection<ScoringConceptValue> values) =>
+        ResolveSharesOutstanding(GroupAndPartitionData(values).MostRecentSnapshot);
+
+    /// <inheritdoc cref="ResolveSharesOutstanding(IReadOnlyCollection{ScoringConceptValue})"/>
+    internal static long? ResolveSharesOutstanding(IReadOnlyDictionary<string, decimal> mostRecentSnapshot) {
+        decimal? shares = ResolveField(mostRecentSnapshot, SharesChain, null);
+        return shares.HasValue ? (long)shares.Value : null;
+    }
+
+    /// <summary>Each company's SIC code (companies without one are left out).</summary>
+    internal static async Task<Result<Dictionary<ulong, int>>> LoadSicByCompany(IDbmService dbm, CancellationToken ct) {
+        Result<IReadOnlyCollection<CompanySic>> sicsResult = await dbm.GetCompanySics(ct);
+        if (sicsResult.IsFailure || sicsResult.Value is null)
+            return Result<Dictionary<ulong, int>>.Failure(sicsResult);
+        var sicByCompany = new Dictionary<ulong, int>();
+        foreach (CompanySic sic in sicsResult.Value) {
+            if (sic.SicCode.HasValue)
+                sicByCompany[sic.CompanyId] = sic.SicCode.Value;
+        }
+        return Result<Dictionary<ulong, int>>.Success(sicByCompany);
     }
 
     /// <summary>

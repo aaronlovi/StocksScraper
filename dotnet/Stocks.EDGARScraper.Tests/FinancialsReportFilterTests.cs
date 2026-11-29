@@ -111,4 +111,35 @@ public class FinancialsReportFilterTests {
         Assert.Equal(3, exclude.Count);
         Assert.DoesNotContain(exclude, r => r.CompanyId == 2);
     }
+
+    // E6a: "financial" follows the group map, so brokers (6211) are ordinary and other investors (6799) financial
+    [Fact]
+    public async Task ValueScores_WhenTheMapDiffersFromTheOldRange_FollowTheMap() {
+        await Seed();
+        _ = await _dbm.UpdateCompanySic([
+            new CompanySic(1, 6211, "Security Brokers, Dealers & Flotation Companies"),
+            new CompanySic(3, 6799, "Investors, NEC"),
+        ], _ct);
+
+        List<CompanyScoreSummary> only = await Value(new ScoresFilter(null, null, null, FinancialsFilter.Only));
+        List<CompanyScoreSummary> all = await Value(null);
+
+        Assert.Equal([3ul, 2ul], only.ConvertAll(r => r.CompanyId));
+        Assert.False(all.Find(r => r.CompanyId == 1)!.IsFinancial);
+        Assert.True(all.Find(r => r.CompanyId == 3)!.IsFinancial);
+    }
+
+    [Fact]
+    public void FinancialsFilterSql_WhenFiltering_BindsTheMapsCodesAsAnArray() {
+        Assert.Equal("c.sic_code = ANY(@fin_sics)", Stocks.Persistence.Database.Statements.FinancialsFilterSql.Predicate(FinancialsFilter.Only));
+        Assert.Equal("(c.sic_code IS NULL OR NOT (c.sic_code = ANY(@fin_sics)))",
+            Stocks.Persistence.Database.Statements.FinancialsFilterSql.Predicate(FinancialsFilter.Exclude));
+        Assert.Null(Stocks.Persistence.Database.Statements.FinancialsFilterSql.Predicate(FinancialsFilter.All));
+
+        var parameters = new List<Npgsql.NpgsqlParameter>();
+        Stocks.Persistence.Database.Statements.FinancialsFilterSql.AddParameters(parameters, FinancialsFilter.Only);
+        Npgsql.NpgsqlParameter sics = Assert.Single(parameters);
+        Assert.Equal("fin_sics", sics.ParameterName);
+        Assert.Equal(FinancialGroupMap.AllSics, (int[])sics.Value!);
+    }
 }

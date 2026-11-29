@@ -1756,14 +1756,14 @@ public class ScoringServiceTests {
         Assert.True(result.IsSuccess);
         ScoringResult scoring = result.Value!;
 
-        // Verify structure
-        Assert.Equal(15, scoring.Scorecard.Count);
+        // Verify structure (16 checks on the shared core, E6a)
+        Assert.Equal(16, scoring.Scorecard.Count);
         Assert.Equal(5, scoring.YearsOfData);
         Assert.Equal(196m, scoring.PricePerShare);
         Assert.Equal(new DateOnly(2025, 1, 15), scoring.PriceDate);
         Assert.Equal(15_000_000_000, scoring.SharesOutstanding);
         Assert.True(scoring.OverallScore <= scoring.ComputableChecks);
-        Assert.True(scoring.ComputableChecks <= 15);
+        Assert.True(scoring.ComputableChecks <= 16);
 
         // Verify derived metrics are populated
         Assert.NotNull(scoring.Metrics.BookValue);

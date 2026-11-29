@@ -35,8 +35,8 @@ display_menu() {
     echo ""
     printf "  %-${col1_w}s  %s\n" "--- Data Import ---"           "--- Data Download ---"
     printf "  %-${col1_w}s  %s\n" "4) Import price CSVs"          "3) Download SEC ticker mappings"
-    printf "  %-${col1_w}s  %s\n" "5) Import bulk Stooq files"    ""
-    printf "  %-${col1_w}s  %s\n" "12) Import company SIC codes" ""
+    printf "  %-${col1_w}s  %s\n" "5) Import bulk Stooq files"    "13) Fetch FX rates (last 31 days)"
+    printf "  %-${col1_w}s  %s\n" "12) Import company SIC codes" "14) Backfill FX rates (from 2021-09-01)"
     printf "  %-${col1_w}s  %s\n" "6) Import SEC ticker mappings" ""
     echo ""
     printf "  %-${col1_w}s  %s\n" "--- Other ---"                 ""
@@ -187,6 +187,24 @@ while true; do
             echo "Importing company SIC codes from the submissions archive..."
             pushd $WORKING_DIR > /dev/null
             dotnet run --project Stocks.EDGARScraper.csproj -- --import-company-sic
+            if [ $? -ne 0 ]; then
+                echo "The application failed to run. Check the output for errors."
+            fi
+            popd > /dev/null
+            ;;
+        13)
+            echo "Fetching FX rates against CAD for the last 31 days..."
+            pushd $WORKING_DIR > /dev/null
+            dotnet run --project Stocks.EDGARScraper.csproj -- --fetch-fx-rates
+            if [ $? -ne 0 ]; then
+                echo "The application failed to run. Check the output for errors."
+            fi
+            popd > /dev/null
+            ;;
+        14)
+            echo "Backfilling FX rates against CAD from 2021-09-01 (run before any as-of score backfill)..."
+            pushd $WORKING_DIR > /dev/null
+            dotnet run --project Stocks.EDGARScraper.csproj -- --backfill-fx-rates
             if [ $? -ne 0 ]; then
                 echo "The application failed to run. Check the output for errors."
             fi

@@ -13,9 +13,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Serilog;
 using EDGARScraper.Services;
 using EDGARScraper.Options;
+using InnoAndLogic.Scoring.Data.Fx;
 using Stocks.DataModels;
 using Stocks.DataModels.EdgarFileModels;
 using Stocks.DataModels.Enums;
@@ -35,6 +37,7 @@ internal partial class Program {
     private const string DefaultPortStr = "7001";
     private const int ParseBulkEdgarSubmissionsBatchSize = 1000;
     private const int ParseBulkXbrlNumDataPointsBatchSize = 1000;
+    private static readonly TimeSpan FxHttpTimeout = TimeSpan.FromSeconds(30);
 
     private static EdgarHttpClientService? _httpClientService;
     private static EdgarHttpClientService HttpClientService => _httpClientService ??= new();
@@ -205,6 +208,12 @@ internal partial class Program {
             case "--compute-score-snapshots": {
                 return await HandleComputeScoreSnapshotsAsync(args);
             }
+            case "--fetch-fx-rates": {
+                return await HandleFxRatesAsync(args, FxRatesCommandKind.Fetch);
+            }
+            case "--backfill-fx-rates": {
+                return await HandleFxRatesAsync(args, FxRatesCommandKind.Backfill);
+            }
             case "--snapshot-scores": {
                 Result res = await HandleSnapshotScoresAsync(args);
                 if (res.IsFailure) {
@@ -218,6 +227,20 @@ internal partial class Program {
                 return 3;
             }
         }
+    }
+
+    private static async Task<int> HandleFxRatesAsync(string[] args, FxRatesCommandKind kind) {
+        Result<FxRatesCommandArgs> parsed = FxRatesCommand.Parse(args, kind, DateOnly.FromDateTime(DateTime.Today));
+        if (parsed.IsFailure) {
+            Console.Error.WriteLine($"ERROR: {parsed.ErrorMessage}");
+            Console.Error.WriteLine(FxRatesCommand.Usage);
+            Console.Error.WriteLine("Fetches FX rates against CAD (Bank of Canada, Frankfurter as fallback) into scoring_shared.fx_rates.");
+            Console.Error.WriteLine($"Default range: fetch, the last {FxRatesCommand.FetchLookbackDays} days; backfill, from {FxRateRefresher.BackfillStart:yyyy-MM-dd}. Both end today.");
+            return FxRatesCommand.ExitUsage;
+        }
+
+        FxRateRefresher refresher = _svp!.GetRequiredService<FxRateRefresher>();
+        return await FxRatesCommand.Run(refresher, parsed.Value!, _logger, CancellationToken.None);
     }
 
     private static async Task<int> HandlePrintStatementAsync(string[] args) {
@@ -362,8 +385,10 @@ internal partial class Program {
                     .AddTransient<Func<string, ParseBulkXbrlArchiveContext, XBRLFileParser>>(
                         sp => (content, context) => new XBRLFileParser(content, context, sp));
 
-                if (DoesConfigContainConnectionString(context.Configuration))
+                if (DoesConfigContainConnectionString(context.Configuration)) {
                     _ = services.AddSingleton<IDbmService, DbmService>();
+                    AddFxRateRefresher(services, context.Configuration);
+                }
 
                 _ = services.AddGrpc();
             })
@@ -378,6 +403,25 @@ internal partial class Program {
         LogConfig(_svp.GetRequiredService<IConfiguration>());
 
         return host;
+    }
+
+    /// <summary>
+    /// The shared scoring core's FX refresher (Shared Scoring LLD 10.3): the Bank of Canada, Frankfurter as fallback, and
+    /// a store on its own <see cref="NpgsqlDataSource"/>, since EDGAR's executor and the core's don't mix.
+    /// </summary>
+    private static void AddFxRateRefresher(IServiceCollection services, IConfiguration configuration) {
+        static void SetTimeout(HttpClient client) => client.Timeout = FxHttpTimeout;
+        _ = services.AddHttpClient(FxSources.BankOfCanada).ConfigureHttpClient(SetTimeout);
+        _ = services.AddHttpClient(FxSources.Frankfurter).ConfigureHttpClient(SetTimeout);
+        _ = services
+            .AddSingleton(_ => NpgsqlDataSource.Create(configuration.GetConnectionString(DbmService.StocksDataConnectionStringName)!))
+            .AddSingleton(p => {
+                IHttpClientFactory http = p.GetRequiredService<IHttpClientFactory>();
+                return new FxRateRefresher(
+                    new BankOfCanadaFetcher(http.CreateClient(FxSources.BankOfCanada)),
+                    new FrankfurterFetcher(http.CreateClient(FxSources.Frankfurter)),
+                    new FxRateStore(p.GetRequiredService<NpgsqlDataSource>()));
+            });
     }
 
     private static bool DoesConfigContainConnectionString(IConfiguration configuration)

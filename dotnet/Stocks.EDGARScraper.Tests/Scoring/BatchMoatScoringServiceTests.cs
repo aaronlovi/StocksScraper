@@ -8,6 +8,7 @@ using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
 using Stocks.Persistence.Database.DTO.Taxonomies;
 using Stocks.Persistence.Services;
+using Stocks.Persistence.Services.Scoring;
 using Stocks.Shared;
 
 namespace Stocks.EDGARScraper.Tests.Scoring;
@@ -48,7 +49,8 @@ public class BatchMoatScoringServiceTests {
     }
 
     private async Task SeedCompanyWithMoatData(ulong companyId, ulong cik, string name,
-        string ticker, string exchange, int numYears) {
+        string ticker, string exchange, int numYears, DataPointUnit? unit = null) {
+        DataPointUnit money = unit ?? UsdUnit;
         await _dbm.BulkInsertCompanies([new Company(companyId, cik, "EDGAR")], _ct);
         await _dbm.BulkInsertCompanyNames([new CompanyName(companyId * 100, companyId, name)], _ct);
         await _dbm.BulkInsertCompanyTickers([new CompanyTicker(companyId, ticker, exchange)], _ct);
@@ -70,28 +72,28 @@ public class BatchMoatScoringServiceTests {
             var filed = new DateOnly(year + 1, 2, 1);
 
             // Balance sheet
-            dataPoints.Add(new DataPoint(dpId++, companyId, "Assets", "ref", dp, 1_000_000_000m, UsdUnit, filed, subId, 1));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "Liabilities", "ref", dp, 400_000_000m, UsdUnit, filed, subId, 2));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "StockholdersEquity", "ref", dp, 600_000_000m, UsdUnit, filed, subId, 3));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "LongTermDebt", "ref", dp, 200_000_000m, UsdUnit, filed, subId, 6));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "RetainedEarningsAccumulatedDeficit", "ref", dp, 300_000_000m + (i * 50_000_000m), UsdUnit, filed, subId, 7));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "Assets", "ref", dp, 1_000_000_000m, money, filed, subId, 1));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "Liabilities", "ref", dp, 400_000_000m, money, filed, subId, 2));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "StockholdersEquity", "ref", dp, 600_000_000m, money, filed, subId, 3));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "LongTermDebt", "ref", dp, 200_000_000m, money, filed, subId, 6));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "RetainedEarningsAccumulatedDeficit", "ref", dp, 300_000_000m + (i * 50_000_000m), money, filed, subId, 7));
             dataPoints.Add(new DataPoint(dpId++, companyId, "CommonStockSharesOutstanding", "ref", dp, 100_000_000m, SharesUnit, filed, subId, 8));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "LiabilitiesAndStockholdersEquity", "ref", dp, 1_000_000_000m, UsdUnit, filed, subId, 20));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "LiabilitiesAndStockholdersEquity", "ref", dp, 1_000_000_000m, money, filed, subId, 20));
 
             // Income statement
-            dataPoints.Add(new DataPoint(dpId++, companyId, "NetIncomeLoss", "ref", dp, 150_000_000m, UsdUnit, filed, subId, 9));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "Revenues", "ref", dp, 500_000_000m + (i * 20_000_000m), UsdUnit, filed, subId, 13));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "GrossProfit", "ref", dp, 250_000_000m, UsdUnit, filed, subId, 15));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "OperatingIncomeLoss", "ref", dp, 180_000_000m, UsdUnit, filed, subId, 16));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "InterestExpense", "ref", dp, 20_000_000m, UsdUnit, filed, subId, 17));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "NetIncomeLoss", "ref", dp, 150_000_000m, money, filed, subId, 9));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "Revenues", "ref", dp, 500_000_000m + (i * 20_000_000m), money, filed, subId, 13));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "GrossProfit", "ref", dp, 250_000_000m, money, filed, subId, 15));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "OperatingIncomeLoss", "ref", dp, 180_000_000m, money, filed, subId, 16));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "InterestExpense", "ref", dp, 20_000_000m, money, filed, subId, 17));
 
             // Cash flow
             dataPoints.Add(new DataPoint(dpId++, companyId, "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect",
-                "ref", dp, 120_000_000m, UsdUnit, filed, subId, 10));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsToAcquirePropertyPlantAndEquipment", "ref", dp, 30_000_000m, UsdUnit, filed, subId, 11));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "DepreciationDepletionAndAmortization", "ref", dp, 40_000_000m, UsdUnit, filed, subId, 12));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsOfDividends", "ref", dp, 25_000_000m, UsdUnit, filed, subId, 18));
-            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsForRepurchaseOfCommonStock", "ref", dp, 50_000_000m, UsdUnit, filed, subId, 19));
+                "ref", dp, 120_000_000m, money, filed, subId, 10));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsToAcquirePropertyPlantAndEquipment", "ref", dp, 30_000_000m, money, filed, subId, 11));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "DepreciationDepletionAndAmortization", "ref", dp, 40_000_000m, money, filed, subId, 12));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsOfDividends", "ref", dp, 25_000_000m, money, filed, subId, 18));
+            dataPoints.Add(new DataPoint(dpId++, companyId, "PaymentsForRepurchaseOfCommonStock", "ref", dp, 50_000_000m, money, filed, subId, 19));
 
             subId++;
         }
@@ -282,6 +284,126 @@ public class BatchMoatScoringServiceTests {
 
         Assert.True(result.IsSuccess);
         Assert.Equal(ChainRoeCf, result.Value!.Metrics.AverageRoeCF);
+    }
+
+    #endregion
+
+    #region The core's eight-year window and FX (E7)
+
+    private static readonly DataPointUnit CadUnit = new(3, "CAD");
+
+    private static Dictionary<ulong, CompanyMoatScoreSummary> ById(IReadOnlyCollection<CompanyMoatScoreSummary> summaries) {
+        var byId = new Dictionary<ulong, CompanyMoatScoreSummary>();
+        foreach (CompanyMoatScoreSummary summary in summaries)
+            byId[summary.CompanyId] = summary;
+        return byId;
+    }
+
+    [Fact]
+    public async Task Moat_Batch_WhenNine10Ks_ScoresTheNewestEightYears() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "Nine", "NINE", "NYSE", 9);
+        await SeedCompanyWithMoatData(2, 222, "Four", "FOUR", "NYSE", 4);
+
+        var service = new MoatScoringService(_dbm);
+        Result<IReadOnlyCollection<CompanyMoatScoreSummary>> result = await service.ComputeAllMoatScores(_ct);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Dictionary<ulong, CompanyMoatScoreSummary> byId = ById(result.Value!);
+        Assert.Equal(ScoringCoreRunner.MoatWindowYears, byId[1].YearsOfData);
+        Assert.Equal(4, byId[2].YearsOfData);
+    }
+
+    [Fact]
+    public async Task Moat_Single_WhenNine10Ks_ShowsOnlyTheEightWindowYears() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "Nine", "NINE", "NYSE", 9);
+
+        var service = new MoatScoringService(_dbm);
+        Result<MoatScoringResult> result = await service.ComputeScore(1, _ct);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(8, result.Value!.YearsOfData);
+        Assert.Equal(8, result.Value.TrendData.Count);
+        Assert.Equal(2017, result.Value.TrendData[0].Year);
+        Assert.Equal(2024, result.Value.TrendData[7].Year);
+        Assert.False(result.Value.RawDataByYear.ContainsKey(2016));
+        // The oldest window year's ROE has the 2016 sheet as its opening equity
+        Assert.NotNull(result.Value.TrendData[0].RoeOePct);
+    }
+
+    [Fact]
+    public async Task Moat_Batch_WhenScored_LoadsTheRatesOnce() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "One", "ONE", "NYSE", 8);
+        await SeedCompanyWithMoatData(2, 222, "Two", "TWO", "NYSE", 8);
+        var reader = new FakeFxRateReader([]);
+
+        var service = new MoatScoringService(_dbm, null, reader);
+        Result<IReadOnlyCollection<CompanyMoatScoreSummary>> result = await service.ComputeAllMoatScores(_ct);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(1, reader.Loads);
+    }
+
+    [Fact]
+    public async Task Moat_Batch_WhenTheRateReadFails_FailsTheRun() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "One", "ONE", "NYSE", 8);
+
+        var service = new MoatScoringService(_dbm, null, new FakeFxRateReader([], fails: true));
+        Result<IReadOnlyCollection<CompanyMoatScoreSummary>> result = await service.ComputeAllMoatScores(_ct);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("FX", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Moat_Single_WhenTheRateReadFails_FailsTheRequest() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "One", "ONE", "NYSE", 8);
+
+        var service = new MoatScoringService(_dbm, null, new FakeFxRateReader([], fails: true));
+        Result<MoatScoringResult> result = await service.ComputeScore(1, _ct);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("FX", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Moat_Batch_WhenACadFilerHasARate_ConvertsTheEstimatedReturn() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "Canadian", "CDN", "NYSE", 8, CadUnit);
+        await SeedCompanyWithMoatData(2, 222, "American", "USA", "NYSE", 8);
+        await SeedPrices("CDN", "NYSE", 50m);
+        await SeedPrices("USA", "NYSE", 50m);
+
+        var service = new MoatScoringService(_dbm, null, new FakeFxRateReader(new Dictionary<string, decimal> { ["CAD"] = 0.72m }));
+        Result<IReadOnlyCollection<CompanyMoatScoreSummary>> result = await service.ComputeAllMoatScores(_ct);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Dictionary<ulong, CompanyMoatScoreSummary> byId = ById(result.Value!);
+        Assert.NotNull(byId[2].EstimatedReturnOE);
+        Assert.Equal(byId[2].EstimatedReturnOE!.Value * 0.72m, byId[1].EstimatedReturnOE!.Value, 10);
+        Assert.Equal(byId[2].AverageRoeOE, byId[1].AverageRoeOE); // ratios need no rate
+    }
+
+    [Fact]
+    public async Task Moat_Batch_WhenACadFilerHasNoRate_LeavesTheEstimatedReturnNotAvailable() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithMoatData(1, 111, "Canadian", "CDN", "NYSE", 8, CadUnit);
+        await SeedPrices("CDN", "NYSE", 50m);
+
+        var service = new MoatScoringService(_dbm, null, new FakeFxRateReader([]));
+        Result<IReadOnlyCollection<CompanyMoatScoreDetail>> result = await service.ComputeAllMoatScoreDetails(_ct);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        CompanyMoatScoreDetail cad = Assert.Single(result.Value!);
+        Assert.Null(cad.Summary.EstimatedReturnOE);
+        foreach (ScoringCheck check in cad.Checks) {
+            if (check.CheckNumber is 12 or 13)
+                Assert.Equal(ScoringCheckResult.NotAvailable, check.Result);
+        }
     }
 
     #endregion

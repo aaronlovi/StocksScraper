@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Services;
+using Stocks.Persistence.Services.Scoring;
 
 namespace Stocks.EDGARScraper.Tests.Scoring;
 
@@ -31,7 +32,7 @@ public class MoatScoringServiceTests {
             (2022, new Dictionary<string, decimal> { ["GrossProfit"] = 450m, ["Revenues"] = 1050m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.AverageGrossMargin);
         // (40 + 45.45.. + 42.857..) / 3
@@ -46,7 +47,7 @@ public class MoatScoringServiceTests {
             (2021, new Dictionary<string, decimal> { ["Revenues"] = 1200m, ["CostOfRevenue"] = 700m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.AverageGrossMargin);
         decimal expectedAvg = (400m / 1000m * 100m + 500m / 1200m * 100m) / 2m;
@@ -59,7 +60,7 @@ public class MoatScoringServiceTests {
             (2020, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 100m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Null(metrics.AverageGrossMargin);
     }
@@ -75,7 +76,7 @@ public class MoatScoringServiceTests {
             (2021, new Dictionary<string, decimal> { ["OperatingIncomeLoss"] = 250m, ["Revenues"] = 1200m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.AverageOperatingMargin);
         decimal expectedAvg = (200m / 1000m * 100m + 250m / 1200m * 100m) / 2m;
@@ -88,7 +89,7 @@ public class MoatScoringServiceTests {
             (2020, new Dictionary<string, decimal> { ["Revenues"] = 1000m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Null(metrics.AverageOperatingMargin);
     }
@@ -108,7 +109,7 @@ public class MoatScoringServiceTests {
             (2023, new Dictionary<string, decimal> { ["Revenues"] = 2000m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.RevenueCagr);
         decimal expected = (decimal)(Math.Pow(2000.0 / 1000.0, 1.0 / 4.0) - 1.0) * 100m;
@@ -121,7 +122,7 @@ public class MoatScoringServiceTests {
             (2023, new Dictionary<string, decimal> { ["Revenues"] = 1000m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Null(metrics.RevenueCagr);
     }
@@ -133,7 +134,7 @@ public class MoatScoringServiceTests {
             (2023, new Dictionary<string, decimal> { ["Revenues"] = -500m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Null(metrics.RevenueCagr);
     }
@@ -147,7 +148,7 @@ public class MoatScoringServiceTests {
             (2023, new Dictionary<string, decimal> { ["Revenues"] = 999_999_999_999m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         // Should not throw; CAGR may be a very large value or null depending on
         // whether the result fits in decimal, but must not throw OverflowException.
@@ -159,30 +160,24 @@ public class MoatScoringServiceTests {
     #region CapEx ratio tests
 
     [Fact]
-    public void ComputeMoatDerivedMetrics_CapexRatio_ComputesCorrectly() {
-        // OE = netIncome - capEx (simplified, no D&A etc.)
-        // Year 1: OE = 500 - 100 = 400, CapEx = 100
-        // Year 2: OE = 600 - 150 = 450, CapEx = 150
-        // Avg CapEx = 125, Avg OE = 425
-        // Ratio = 125/425 * 100 ≈ 29.41%
-        var annualData = BuildAnnualData(
-            (2020, new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 500m,
-                ["PaymentsToAcquirePropertyPlantAndEquipment"] = 100m,
-            }),
-            (2021, new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 600m,
-                ["PaymentsToAcquirePropertyPlantAndEquipment"] = 150m,
-            }));
+    public void ComputeMoatDerivedMetrics_CapexRatio_IsTheCoresMeanGrossCapexOverMeanOwnerEarnings() {
+        var annualData = BuildAnnualData((2020, new Dictionary<string, decimal>()), (2021, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(425m, averageCapexPurchases: 125m, ownerEarningsYears: 2, positiveYears: 2);
 
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
 
-        Assert.NotNull(metrics.CapexRatio);
-        // OE per year: 500+0+0+0-100+0=400, 600+0+0+0-150+0=450
-        // Avg CapEx = 125, Avg OE = 425
-        decimal expectedRatio = 125m / 425m * 100m;
-        Assert.Equal(expectedRatio, metrics.CapexRatio!.Value, 2);
+        Assert.Equal(125m / 425m * 100m, metrics.CapexRatio);
+        Assert.Equal(425m, metrics.AverageOwnerEarnings);
+    }
+
+    [Fact]
+    public void ComputeMoatDerivedMetrics_CapexRatio_NullWithoutACapexFigure() {
+        var annualData = BuildAnnualData((2020, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(425m, averageCapexPurchases: null, ownerEarningsYears: 1, positiveYears: 1);
+
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
+
+        Assert.Null(metrics.CapexRatio);
     }
 
     #endregion
@@ -200,7 +195,7 @@ public class MoatScoringServiceTests {
             }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.InterestCoverage);
         // Should use 2021: 200/25 = 8
@@ -215,7 +210,7 @@ public class MoatScoringServiceTests {
         var snapshot = new Dictionary<string, decimal> { ["LongTermDebt"] = 500m };
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, snapshot, null, null, null);
+            annualData, snapshot, MoatTestCore.None, null, null);
 
         Assert.Null(metrics.InterestCoverage);
         Assert.Equal(ScoringCheckResult.NotAvailable, MoatScoringService.EvaluateMoatChecks(metrics, 8)[9].Result);
@@ -226,15 +221,11 @@ public class MoatScoringServiceTests {
     #region Positive OE tracking tests
 
     [Fact]
-    public void ComputeMoatDerivedMetrics_PositiveOeYears_CountsCorrectly() {
-        var annualData = BuildAnnualData(
-            (2019, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 500m }),   // OE positive
-            (2020, new Dictionary<string, decimal> { ["NetIncomeLoss"] = -100m }),  // OE negative
-            (2021, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 300m }),   // OE positive
-            (2022, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 200m }));  // OE positive
+    public void ComputeMoatDerivedMetrics_PositiveOeYears_AreTheCoresCounts() {
+        var annualData = BuildAnnualData((2021, new Dictionary<string, decimal>()), (2022, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(100m, ownerEarningsYears: 4, positiveYears: 3);
 
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
 
         Assert.Equal(4, metrics.TotalOeYears);
         Assert.Equal(3, metrics.PositiveOeYears);
@@ -257,7 +248,7 @@ public class MoatScoringServiceTests {
             (2023, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 300m })); // no dividends or buybacks
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Equal(5, metrics.TotalCapitalReturnYears);
         Assert.Equal(3, metrics.CapitalReturnYears);
@@ -281,7 +272,7 @@ public class MoatScoringServiceTests {
             }));
 
         var (_, trendData) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Equal(3, trendData.Count);
         Assert.Equal(2020, trendData[0].Year);
@@ -297,6 +288,22 @@ public class MoatScoringServiceTests {
         Assert.Null(trendData[2].OperatingMarginPct);
     }
 
+    [Fact]
+    public void ComputeMoatDerivedMetrics_TrendData_TakesEachYearsRoeFromTheCore() {
+        var annualData = BuildAnnualData((2023, new Dictionary<string, decimal>()), (2024, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.None with {
+            RoeCashFlowPctByYear = new Dictionary<int, decimal> { [2024] = 30m },
+            RoeOwnerEarningsPctByYear = new Dictionary<int, decimal> { [2023] = 10m, [2024] = 30m },
+        };
+
+        var (_, trendData) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
+
+        Assert.Null(trendData[0].RoeCfPct); // no point: the core left the year out (average equity <= 0)
+        Assert.Equal(10m, trendData[0].RoeOePct);
+        Assert.Equal(30m, trendData[1].RoeCfPct);
+        Assert.Equal(30m, trendData[1].RoeOePct);
+    }
+
     #endregion
 
     #region Empty data tests
@@ -306,7 +313,7 @@ public class MoatScoringServiceTests {
         var annualData = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
 
         var (metrics, trendData) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, null, null);
+            annualData, EmptySnapshot(), MoatTestCore.None, null, null);
 
         Assert.Null(metrics.AverageGrossMargin);
         Assert.Null(metrics.AverageOperatingMargin);
@@ -325,24 +332,41 @@ public class MoatScoringServiceTests {
     #region Estimated return tests
 
     [Fact]
-    public void ComputeMoatDerivedMetrics_EstimatedReturnOE_ComputesCorrectly() {
-        // OE = 500 - 0 = 500 (year 1), 600 - 0 = 600 (year 2)
-        // Avg OE = 550
-        // Dividends (most recent year) = 50, not subtracted: OE is before dividends
-        // Market cap = 100 * 100 = 10000
-        // Est return = 100 * 550 / 10000 = 5.5%
+    public void ComputeMoatDerivedMetrics_EstimatedReturnOE_IsAverageOwnerEarningsOverMarketCap() {
+        // Avg OE 550 (before dividends, so none subtracted); market cap 100 x 100 = 10,000; 100 x 550 / 10,000 = 5.5%
         var annualData = BuildAnnualData(
-            (2021, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 500m }),
-            (2022, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 600m, ["PaymentsOfDividends"] = 50m }));
+            (2021, new Dictionary<string, decimal>()),
+            (2022, new Dictionary<string, decimal> { ["PaymentsOfDividends"] = 50m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, EmptySnapshot(), null, 100m, 100);
+            annualData, EmptySnapshot(), MoatTestCore.WithOwnerEarnings(550m), 100m, 100);
 
-        Assert.NotNull(metrics.EstimatedReturnOE);
         Assert.Equal(10000m, metrics.MarketCap);
-        // Avg OE = (500 + 600) / 2 = 550
-        // Est return = 100 * 550 / 10000 = 5.5 (used to subtract dividends: 5)
-        Assert.Equal(5.5m, metrics.EstimatedReturnOE!.Value);
+        Assert.Equal(5.5m, metrics.EstimatedReturnOE);
+    }
+
+    [Fact]
+    public void ComputeMoatDerivedMetrics_EstimatedReturnOE_WhenNonUsd_ConvertsAtTheRate() {
+        var annualData = BuildAnnualData((2022, new Dictionary<string, decimal>()));
+
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
+            annualData, EmptySnapshot(), MoatTestCore.WithOwnerEarnings(550m, rate: 0.72m), 100m, 100);
+
+        Assert.Equal(100m * 550m * 0.72m / 10000m, metrics.EstimatedReturnOE);
+        Assert.Equal(550m, metrics.AverageOwnerEarnings); // the capex ratio's, still in the reporting currency
+    }
+
+    [Fact]
+    public void ComputeMoatDerivedMetrics_EstimatedReturnOE_WhenNoRate_ChecksTwelveAndThirteenAreNotAvailable() {
+        var annualData = BuildAnnualData((2022, new Dictionary<string, decimal>()));
+
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
+            annualData, EmptySnapshot(), MoatTestCore.WithOwnerEarnings(550m, rate: null), 100m, 100);
+        IReadOnlyList<ScoringCheck> checks = MoatScoringService.EvaluateMoatChecks(metrics, 8);
+
+        Assert.Null(metrics.EstimatedReturnOE);
+        Assert.Equal(ScoringCheckResult.NotAvailable, MoatCheckResult(checks, 12));
+        Assert.Equal(ScoringCheckResult.NotAvailable, MoatCheckResult(checks, 13));
     }
 
     #endregion
@@ -361,7 +385,7 @@ public class MoatScoringServiceTests {
             (2022, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 100m }));
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, snapshot, null, null, null);
+            annualData, snapshot, MoatTestCore.None, null, null);
 
         Assert.NotNull(metrics.DebtToEquityRatio);
         Assert.Equal(0.5m, metrics.DebtToEquityRatio!.Value);
@@ -550,22 +574,22 @@ public class MoatScoringServiceTests {
     }
 
     private static IReadOnlyList<ScoringCheck> EvaluateMoatSingleYear(
-        Dictionary<string, decimal> data, out MoatDerivedMetrics metrics) {
+        Dictionary<string, decimal> data, out MoatDerivedMetrics metrics, MoatCoreFigures? core = null) {
         var annualData = BuildAnnualData((2024, data));
-        (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, data, null, null, null);
+        (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, data, core ?? MoatTestCore.None, null, null);
         return MoatScoringService.EvaluateMoatChecks(metrics, 8);
     }
 
     [Fact]
     public void SignRule_Moat_NegativeEquity_DebtToEquityAndRoeFail() {
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = -100m, ["LongTermDebt"] = 500m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = -50m, ["NetIncomeLoss"] = -50m,
+        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = -100m, ["LongTermDebt"] = 500m };
+        MoatCoreFigures core = MoatTestCore.None with {
+            RoeCashFlow = 50m, RoeCashFlowSignFail = true, RoeOwnerEarnings = 50m, RoeOwnerEarningsSignFail = true,
         };
-        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out MoatDerivedMetrics metrics);
+        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out MoatDerivedMetrics metrics, core);
 
         Assert.Equal(-5m, metrics.DebtToEquityRatio);
-        Assert.Equal(50m, metrics.AverageRoeCF);
+        Assert.Equal(50m, metrics.AverageRoeCF); // shown, but fails on the sign rule
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 9));
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 1));
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 2));
@@ -580,11 +604,9 @@ public class MoatScoringServiceTests {
 
     [Fact]
     public void SignRule_Moat_PositiveEquity_DebtToEquityAndRoeUnchanged() {
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 100m, ["LongTermDebt"] = 50m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m, ["NetIncomeLoss"] = 50m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out _);
+        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = 100m, ["LongTermDebt"] = 50m };
+        MoatCoreFigures core = MoatTestCore.None with { RoeCashFlow = 50m, RoeOwnerEarnings = 50m };
+        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out _, core);
 
         Assert.Equal(ScoringCheckResult.Pass, MoatCheckResult(checks, 9));
         Assert.Equal(ScoringCheckResult.Pass, MoatCheckResult(checks, 1));
@@ -593,10 +615,8 @@ public class MoatScoringServiceTests {
 
     [Fact]
     public void SignRule_Moat_NegativeOwnerEarnings_CapexRatioFails() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = -100m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 50m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out MoatDerivedMetrics metrics);
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(-150m, averageCapexPurchases: 50m, ownerEarningsYears: 1);
+        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear([], out MoatDerivedMetrics metrics, core);
 
         Assert.True(metrics.CapexRatio < 0m);
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 7));
@@ -604,10 +624,8 @@ public class MoatScoringServiceTests {
 
     [Fact]
     public void SignRule_Moat_ZeroOwnerEarnings_CapexRatioFails() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 50m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 50m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out MoatDerivedMetrics metrics);
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(0m, averageCapexPurchases: 50m, ownerEarningsYears: 1);
+        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear([], out MoatDerivedMetrics metrics, core);
 
         Assert.Null(metrics.CapexRatio);
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 7));
@@ -615,10 +633,8 @@ public class MoatScoringServiceTests {
 
     [Fact]
     public void SignRule_Moat_PositiveOwnerEarnings_CapexRatioUnchanged() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear(data, out _);
+        MoatCoreFigures core = MoatTestCore.WithOwnerEarnings(80m, averageCapexPurchases: 20m, ownerEarningsYears: 1, positiveYears: 1);
+        IReadOnlyList<ScoringCheck> checks = EvaluateMoatSingleYear([], out _, core);
         Assert.Equal(ScoringCheckResult.Pass, MoatCheckResult(checks, 7));
     }
 
@@ -630,7 +646,7 @@ public class MoatScoringServiceTests {
         Dictionary<string, decimal> latestYear, Dictionary<string, decimal> snapshot,
         out MoatDerivedMetrics metrics) {
         var annualData = BuildAnnualData((2024, latestYear));
-        (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, snapshot, null, null, null);
+        (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, snapshot, MoatTestCore.None, null, null);
         return MoatCheckResult(MoatScoringService.EvaluateMoatChecks(metrics, 8), 10);
     }
 
@@ -724,7 +740,7 @@ public class MoatScoringServiceTests {
             annual[entry.Key] = entry.Value;
 
         var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annual, grouped.MostRecentSnapshot, null, null, null, grouped.BalanceTypes);
+            annual, grouped.MostRecentSnapshot, MoatTestCore.None, null, null);
 
         Assert.False(metrics.DebtFree);
         Assert.Equal(ScoringCheckResult.NotAvailable,
@@ -761,44 +777,13 @@ public class MoatScoringServiceTests {
 
     #endregion
 
-    #region Unknown-capex years (E3) tests
+    #region Owner earnings from the core (E7) tests
 
     [Fact]
-    public void UnknownCapex_Moat_YearLeavesPositiveOeCountAndCapexRatio() {
-        var annualData = BuildAnnualData(
-            (2023, new Dictionary<string, decimal> { ["NetIncomeLoss"] = -500m, ["Depreciation"] = 40m }),
-            (2024, new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 100m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m }));
+    public void ComputeMoatDerivedMetrics_WhenTheCoreHasNoOwnerEarnings_OwnerEarningsChecksNotAvailable() {
+        var annualData = BuildAnnualData((2024, new Dictionary<string, decimal> { ["StockholdersEquity"] = 1000m }));
 
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), null, null, null);
-
-        Assert.Equal(1, metrics.TotalOeYears);
-        Assert.Equal(1, metrics.PositiveOeYears);
-        Assert.Equal(80m, metrics.AverageOwnerEarnings);
-        Assert.Equal(25m, metrics.CapexRatio); // 20 / 80
-    }
-
-    [Fact]
-    public void UnknownCapex_Moat_NoCapexTagYear_LeavesCapexRatio() {
-        // The year with no capex tag (and no D&A) keeps OE with capex 0, but is not a capex-ratio year.
-        var annualData = BuildAnnualData(
-            (2023, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 100m }),
-            (2024, new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 100m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 40m }));
-
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), null, null, null);
-
-        Assert.Equal(80m, metrics.AverageOwnerEarnings); // (100 + 60) / 2
-        Assert.Equal(50m, metrics.CapexRatio);            // 40 / 80
-    }
-
-    [Fact]
-    public void UnknownCapex_Moat_AllYearsExcluded_OwnerEarningsChecksNotAvailable() {
-        var annualData = BuildAnnualData(
-            (2024, new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 1000m, ["NetIncomeLoss"] = 100m, ["AmortizationOfIntangibleAssets"] = 30m }));
-
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), null, 10m, 100);
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), MoatTestCore.None, 10m, 100);
         IReadOnlyList<ScoringCheck> checks = MoatScoringService.EvaluateMoatChecks(metrics, 8);
 
         Assert.Null(metrics.AverageOwnerEarnings);
@@ -808,49 +793,30 @@ public class MoatScoringServiceTests {
 
     #endregion
 
-    #region Sum-over-sum ROE on average equity (E6) tests
-
-    private static Dictionary<int, IReadOnlyDictionary<string, decimal>> TwoYearRoeData(decimal firstEquity) =>
-        BuildAnnualData(
-            (2023, new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = firstEquity,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 5m,
-                ["PaymentsOfDividends"] = 5m,
-                ["NetIncomeLoss"] = 10m,
-            }),
-            (2024, new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-                ["PaymentsOfDividends"] = 10m,
-                ["NetIncomeLoss"] = 60m,
-            }));
+    #region ROE from the core (E7) tests
 
     [Fact]
-    public void SumRoe_Moat_SumOverAverageEquity_WithDividendsAddedBack() {
-        // CF numerators 5+5 = 10 and 50+10 = 60; OE 10 and 60. Average equity 100 and 200.
-        var annualData = TwoYearRoeData(100m);
-        var (metrics, trendData) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, annualData[2024], null, null, null);
+    public void SumRoe_Moat_TakesBothRoesFromTheCore() {
+        var annualData = BuildAnnualData((2023, new Dictionary<string, decimal>()), (2024, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.None with { RoeCashFlow = 100m * 70m / 300m, RoeOwnerEarnings = 20m };
+
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
         IReadOnlyList<ScoringCheck> checks = MoatScoringService.EvaluateMoatChecks(metrics, 8);
 
         Assert.Equal(100m * 70m / 300m, metrics.AverageRoeCF);
-        Assert.Equal(100m * 70m / 300m, metrics.AverageRoeOE);
+        Assert.Equal(20m, metrics.AverageRoeOE);
         Assert.Equal(ScoringCheckResult.Pass, MoatCheckResult(checks, 1));
         Assert.Equal(ScoringCheckResult.Pass, MoatCheckResult(checks, 2));
-
-        // Trend: per-year numerator over that year's average equity
-        Assert.Equal(10m, trendData[0].RoeCfPct);
-        Assert.Equal(10m, trendData[0].RoeOePct);
-        Assert.Equal(30m, trendData[1].RoeCfPct);
-        Assert.Equal(30m, trendData[1].RoeOePct);
     }
 
     [Fact]
-    public void SumRoe_Moat_NonPositiveAverageEquityYear_FailsBothChecks() {
-        // 2023 equity -100: average -100 (fails); 2024 average (-100 + 300) / 2 = 100.
-        var annualData = TwoYearRoeData(-100m);
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(
-            annualData, annualData[2024], null, null, null);
+    public void SumRoe_Moat_WhenTheCoreFlagsTheSign_FailsBothChecks() {
+        var annualData = BuildAnnualData((2024, new Dictionary<string, decimal>()));
+        MoatCoreFigures core = MoatTestCore.None with {
+            RoeCashFlow = 40m, RoeCashFlowSignFail = true, RoeOwnerEarnings = 40m, RoeOwnerEarningsSignFail = true,
+        };
+
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, EmptySnapshot(), core, null, null);
         IReadOnlyList<ScoringCheck> checks = MoatScoringService.EvaluateMoatChecks(metrics, 8);
 
         Assert.Equal(ScoringCheckResult.Fail, MoatCheckResult(checks, 1));

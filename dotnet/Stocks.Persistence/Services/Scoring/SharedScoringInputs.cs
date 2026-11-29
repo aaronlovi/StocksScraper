@@ -12,6 +12,12 @@ public static class SharedScoringInputs {
     /// </summary>
     public const int AnnualReportLimit = 6;
 
+    /// <summary>
+    /// The newest 10-K dates the moat fetches per company: its eight-year window (<see cref="ScoringCoreRunner.MoatWindowYears"/>)
+    /// plus one older sheet for the oldest year's opening equity (Shared Scoring LLD 14.2, E7).
+    /// </summary>
+    public const int MoatAnnualReportLimit = 9;
+
     /// <summary>The concepts the core reads that today's scoring doesn't fetch.</summary>
     internal static readonly string[] NewConceptNames = [
         // Reported operating cash flow (V1): the total, else continuing operations (V1b)

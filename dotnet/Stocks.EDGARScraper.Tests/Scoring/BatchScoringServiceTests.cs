@@ -490,45 +490,7 @@ public class BatchScoringServiceTests {
     #region FX rates (E6b)
 
     private static readonly DataPointUnit CadUnit = new(3, "CAD");
-    private static readonly DateOnly RateDate = new(2026, 10, 30);
-
-    /// <summary>A reader with fixed rates into USD; counts its loads and can fail.</summary>
-    private sealed class FakeFxRateReader : InnoAndLogic.Scoring.Data.Fx.IFxRateReader {
-        private readonly Dictionary<string, decimal> _toUsd;
-        private readonly bool _fails;
-
-        public FakeFxRateReader(Dictionary<string, decimal> toUsd, bool fails = false) {
-            _toUsd = toUsd;
-            _fails = fails;
-        }
-
-        public int Loads { get; private set; }
-
-        public DateOnly? LastScoringDate { get; private set; }
-
-        public Task<InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Rules.Input.FxConversion?>> GetScoringRate(
-            string from, string to, DateOnly scoringDate, CancellationToken ct) => throw new NotSupportedException();
-
-        public Task<InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>> LoadForScoringDate(
-            IReadOnlyList<string> currencies, DateOnly scoringDate, CancellationToken ct) {
-            Loads++;
-            LastScoringDate = scoringDate;
-            if (_fails)
-                return Task.FromResult(InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>.Failure(
-                    InnoAndLogic.Scoring.Rules.Common.ErrorCodes.FxUnavailable, "the database is down"));
-            return Task.FromResult(InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>.Success(
-                new FakeSnapshot(_toUsd)));
-        }
-    }
-
-    private sealed class FakeSnapshot(Dictionary<string, decimal> toUsd) : InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot {
-        public DateOnly Target => RateDate;
-
-        public InnoAndLogic.Scoring.Rules.Input.FxConversion? Get(string from, string to) =>
-            to == "USD" && toUsd.TryGetValue(from, out decimal rate)
-                ? new InnoAndLogic.Scoring.Rules.Input.FxConversion(rate, RateDate, "boc")
-                : null;
-    }
+    private static readonly DateOnly RateDate = FakeFxRateReader.RateDate;
 
     [Fact]
     public async Task Batch_WhenACadFilerHasARate_ConvertsItAndStoresTheRate() {

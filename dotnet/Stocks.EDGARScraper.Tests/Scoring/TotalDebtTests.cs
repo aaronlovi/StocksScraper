@@ -101,7 +101,7 @@ public class TotalDebtTests {
             ["Liabilities"] = 1000m,
         };
 
-        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, snapshot, null, null, null);
+        var (metrics, _) = MoatScoringService.ComputeMoatDerivedMetrics(annualData, snapshot, MoatTestCore.None, null, null);
 
         Assert.Equal(0.5m, metrics.DebtToEquityRatio);
     }

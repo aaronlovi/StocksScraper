@@ -16,6 +16,11 @@ namespace Stocks.Persistence.Services.Scoring;
 /// <param name="Score">Stage 2's score at the price and scoring date.</param>
 public sealed record CoreScore(CompanyInputBuild Build, CompanyFigures Figures, ScoreResult Score);
 
+/// <summary>One company's moat aggregation on the shared core.</summary>
+/// <param name="Build">The adapter's input and what it dropped for another currency.</param>
+/// <param name="Figures">Stage 1's figures over the moat's eight-year window, in the reporting currency.</param>
+public sealed record MoatAggregation(CompanyInputBuild Build, CompanyFigures Figures);
+
 /// <summary>
 /// Scores one company on the shared scoring core (Shared Scoring LLD 14.2, E6a): EDGAR's facts through the adapter, then
 /// the core's <see cref="Aggregator.Aggregate"/> and <see cref="Evaluator.Evaluate"/> with the core's default rules.
@@ -24,7 +29,12 @@ public static class ScoringCoreRunner {
     /// <summary>EDGAR's prices are US listings' closes, in US dollars.</summary>
     public const string PriceCurrency = "USD";
 
+    /// <summary>The moat's window: eight annual years (Q-18; the moat's history check asks for seven).</summary>
+    public const int MoatWindowYears = 8;
+
     private static readonly AggregationRules AggregationRules = new();
+
+    private static readonly AggregationRules MoatAggregationRules = new() { WindowYears = MoatWindowYears };
 
     /// <summary>The core's default evaluation rules; their <see cref="EvaluationRules.MaxFxRateLagDays"/> also sets the rate reader's lag.</summary>
     public static readonly EvaluationRules EvaluationRules = new();
@@ -47,8 +57,7 @@ public static class ScoringCoreRunner {
         if (figures.IsFailure)
             return CoreResult.Failure(figures.ErrorCode, figures.ErrorMessage);
 
-        string reportingCurrency = build.Input.ReportingCurrency;
-        FxConversion? reportingToPrice = reportingCurrency == PriceCurrency ? null : rates?.Get(reportingCurrency, PriceCurrency);
+        FxConversion? reportingToPrice = ReportingToPrice(build.Input.ReportingCurrency, rates);
         var market = new MarketInput(pricePerShare, priceDate, PriceCurrency, sharesOutstanding,
             reportingToPrice, UsdToPrice: null, ReportingCurrencyOverride: null, scoringDate);
         InnoAndLogic.Scoring.Rules.Common.Result<ScoreResult> score = Evaluator.Evaluate(figures.Value!, market, EvaluationRules);
@@ -57,4 +66,26 @@ public static class ScoringCoreRunner {
 
         return CoreResult.Success(new CoreScore(build, figures.Value!, score.Value!));
     }
+
+    /// <summary>
+    /// The moat's stage 1 (E7): the facts through the adapter with no financial group (the moat reads only the ordinary
+    /// figures), then <see cref="Aggregator.Aggregate"/> over <see cref="MoatWindowYears"/> years; a ninth 10-K, when
+    /// fetched, is only the oldest year's opening sheet. A failure is the core's, for the caller to log and count.
+    /// </summary>
+    public static InnoAndLogic.Scoring.Rules.Common.Result<MoatAggregation> AggregateMoat(
+        ulong companyId, IReadOnlyCollection<ScoringConceptValue> values, long? sharesOutstanding) {
+        CompanyInputBuild build = ScoringCoreAdapter.BuildCompanyInput(
+            companyId, values, InnoAndLogic.Scoring.Rules.Common.FinancialGroup.None, sharesOutstanding);
+        InnoAndLogic.Scoring.Rules.Common.Result<CompanyFigures> figures = Aggregator.Aggregate(build.Input, MoatAggregationRules);
+        if (figures.IsFailure)
+            return InnoAndLogic.Scoring.Rules.Common.Result<MoatAggregation>.Failure(figures.ErrorCode, figures.ErrorMessage);
+        return InnoAndLogic.Scoring.Rules.Common.Result<MoatAggregation>.Success(new MoatAggregation(build, figures.Value!));
+    }
+
+    /// <summary>
+    /// The rate from the reporting currency into the price currency (W-7): null when they are the same (no conversion)
+    /// and when <paramref name="rates"/> has none within the lag, or there is no snapshot.
+    /// </summary>
+    public static FxConversion? ReportingToPrice(string reportingCurrency, IFxRateSnapshot? rates) =>
+        reportingCurrency == PriceCurrency ? null : rates?.Get(reportingCurrency, PriceCurrency);
 }

@@ -2,23 +2,35 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using InnoAndLogic.Scoring.Data.Fx;
 using Microsoft.Extensions.Logging;
 using Stocks.DataModels;
 using Stocks.DataModels.Enums;
 using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
+using Stocks.Persistence.Services.Scoring;
 using Stocks.Shared;
 using Stocks.Shared.Models;
 
 namespace Stocks.Persistence.Services;
 
+/// <summary>The moat's metrics and the trend chart's points for one company.</summary>
+/// <param name="Metrics">Every figure the 13 checks read.</param>
+/// <param name="TrendData">One point per window year, oldest first.</param>
+public sealed record MoatComputation(MoatDerivedMetrics Metrics, IReadOnlyList<MoatYearMetrics> TrendData);
+
 public class MoatScoringService {
     private readonly IDbmService _dbmService;
     private readonly ILogger? _logger;
+    private readonly IFxRateReader? _fxRates;
 
-    public MoatScoringService(IDbmService dbmService, ILogger? logger = null) {
+    /// <param name="dbmService">The database.</param>
+    /// <param name="logger">Progress and per-company warnings; null = none.</param>
+    /// <param name="fxRates">The shared core's FX rates (E7); null = no rates, so a non-USD filer's estimated return is N/A.</param>
+    public MoatScoringService(IDbmService dbmService, ILogger? logger = null, IFxRateReader? fxRates = null) {
         _dbmService = dbmService;
         _logger = logger;
+        _fxRates = fxRates;
     }
 
     // Moat-specific fallback chains
@@ -49,7 +61,7 @@ public class MoatScoringService {
         "InterestExpenseNonoperating",
     ];
 
-    // Combined concept names: all Value Score concepts + Moat-specific ones
+    // Combined concept names: the shared core's inputs (E7) + Moat-specific ones
     internal static readonly string[] MoatConceptNames = BuildMoatConceptNames();
 
     private static string[] BuildMoatConceptNames() {
@@ -68,7 +80,7 @@ public class MoatScoringService {
             "InterestExpenseNonoperating",
         };
 
-        var combined = new HashSet<string>(ScoringService.AllConceptNames, StringComparer.Ordinal);
+        var combined = new HashSet<string>(SharedScoringInputs.ConceptNames, StringComparer.Ordinal);
         foreach (string concept in moatSpecific)
             combined.Add(concept);
         foreach (string concept in ScoringService.OtherDebtConcepts)
@@ -79,20 +91,23 @@ public class MoatScoringService {
         return result;
     }
 
-    private static readonly Dictionary<string, TaxonomyBalanceTypes> EmptyBalanceTypes = new(StringComparer.Ordinal);
-
-    internal static (MoatDerivedMetrics Metrics, IReadOnlyList<MoatYearMetrics> TrendData)
-        ComputeMoatDerivedMetrics(
+    /// <summary>
+    /// The moat's metrics (E7): owner earnings, both ROEs and the capex ratio from the core's eight-year figures
+    /// (<paramref name="core"/>, Q-18); margins, revenue growth, interest coverage, capital return and debt from EDGAR's
+    /// own resolvers over <paramref name="annualDataByYear"/>, which holds only the core's window years. The estimated
+    /// return stays on the average OE (V2 is a value-check rule), in the price currency at the core figures' rate.
+    /// </summary>
+    internal static MoatComputation ComputeMoatDerivedMetrics(
             IReadOnlyDictionary<int, IReadOnlyDictionary<string, decimal>> annualDataByYear,
             IReadOnlyDictionary<string, decimal> mostRecentSnapshot,
-            decimal? oldestRetainedEarnings,
+            MoatCoreFigures core,
             decimal? pricePerShare,
-            long? sharesOutstanding,
-            IReadOnlyDictionary<string, TaxonomyBalanceTypes>? balanceTypes = null) {
+            long? sharesOutstanding) {
 
         if (annualDataByYear.Count == 0)
-            return (new MoatDerivedMetrics(null, null, null, null, null, null, null, null, null, null, null, null, 0, 0, 0, 0),
-                    new List<MoatYearMetrics>());
+            return new MoatComputation(
+                new MoatDerivedMetrics(null, null, null, null, null, null, null, null, null, null, null, null, 0, 0, 0, 0),
+                new List<MoatYearMetrics>());
 
         var sortedYears = new List<int>(annualDataByYear.Keys);
         sortedYears.Sort();
@@ -104,18 +119,6 @@ public class MoatScoringService {
         int yearsWithGrossMargin = 0;
         decimal totalOperatingMargin = 0m;
         int yearsWithOperatingMargin = 0;
-        // ROE: sum of numerators over sum of average equity (E6), shared with the value score
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes> types = balanceTypes ?? EmptyBalanceTypes;
-        ScoringService.SumOverSumRoe roeCf = ScoringService.ComputeSumOverSumRoe(
-            annualDataByYear, ScoringService.ComputeYearRoeCfNumerator);
-        ScoringService.SumOverSumRoe roeOe = ScoringService.ComputeSumOverSumRoe(
-            annualDataByYear, yearData => ScoringService.ComputeYearOwnerEarnings(yearData, types));
-        decimal totalOwnerEarnings = 0m;
-        int yearsWithOE = 0;
-        decimal totalCapEx = 0m;
-        int yearsWithCapEx = 0;
-        int positiveOeYears = 0;
-        int totalOeYears = 0;
         int capitalReturnYears = 0;
         int totalCapitalReturnYears = 0;
 
@@ -167,30 +170,9 @@ public class MoatScoringService {
                 latestInterestExpense = interestExp;
             }
 
-            // Per-year ROE for the trend chart: numerator over that year's average equity
-            decimal? roeCfPct = roeCf.YearlyPct.TryGetValue(year, out decimal cfPct) ? cfPct : null;
-            decimal? roeOePct = roeOe.YearlyPct.TryGetValue(year, out decimal oePct) ? oePct : null;
-
-            // Owner Earnings — same computation as Value Score. Null when the year has no net
-            // income or its capex is unknown: it leaves every OE average.
-            decimal? yearOwnerEarnings = ScoringService.ComputeYearOwnerEarnings(yearData, types);
-
-            if (yearOwnerEarnings.HasValue) {
-                decimal ownerEarnings = yearOwnerEarnings.Value;
-                totalOwnerEarnings += ownerEarnings;
-                yearsWithOE++;
-                totalOeYears++;
-
-                if (ownerEarnings > 0m)
-                    positiveOeYears++;
-
-                // CapEx ratio years: owner earnings known and a capex tag present
-                decimal? capEx = ScoringService.ResolveField(yearData, ScoringService.CapExChain, null);
-                if (capEx.HasValue) {
-                    totalCapEx += capEx.Value;
-                    yearsWithCapEx++;
-                }
-            }
+            // Per-year ROE for the trend chart, from the core: a year with average equity <= 0 has no point
+            decimal? roeCfPct = core.RoeCashFlowPctByYear.TryGetValue(year, out decimal cfPct) ? cfPct : null;
+            decimal? roeOePct = core.RoeOwnerEarningsPctByYear.TryGetValue(year, out decimal oePct) ? oePct : null;
 
             // Revenue tracking for CAGR
             if (revenue.HasValue) {
@@ -216,8 +198,8 @@ public class MoatScoringService {
         // Post-loop computations
         decimal? averageGrossMargin = yearsWithGrossMargin > 0 ? totalGrossMargin / yearsWithGrossMargin : null;
         decimal? averageOperatingMargin = yearsWithOperatingMargin > 0 ? totalOperatingMargin / yearsWithOperatingMargin : null;
-        decimal? averageRoeCF = roeCf.Value;
-        decimal? averageRoeOE = roeOe.Value;
+        decimal? averageRoeCF = core.RoeCashFlow;
+        decimal? averageRoeOE = core.RoeOwnerEarnings;
 
         // Revenue CAGR
         decimal? revenueCagr = null;
@@ -231,14 +213,11 @@ public class MoatScoringService {
             }
         }
 
-        // CapEx ratio: avg CapEx / avg OE * 100
+        // CapEx ratio: mean gross capex (years with OE and a capex figure) / mean OE * 100 (EDGAR review 4.2)
+        decimal? averageOwnerEarnings = core.AverageOwnerEarnings;
         decimal? capexRatio = null;
-        if (yearsWithOE > 0 && yearsWithCapEx > 0) {
-            decimal avgCapEx = totalCapEx / yearsWithCapEx;
-            decimal avgOE = totalOwnerEarnings / yearsWithOE;
-            if (avgOE != 0m)
-                capexRatio = avgCapEx / avgOE * 100m;
-        }
+        if (core.AverageCapexPurchases.HasValue && averageOwnerEarnings.HasValue && averageOwnerEarnings.Value != 0m)
+            capexRatio = core.AverageCapexPurchases.Value / averageOwnerEarnings.Value * 100m;
 
         // Interest coverage: operating income / interest expense (most recent year)
         decimal? interestCoverage = null;
@@ -272,11 +251,10 @@ public class MoatScoringService {
         decimal? currentDividendsPaid = ScoringService.ResolveField(
             annualDataByYear[mostRecentAnnualYear], ScoringService.DividendsChain, 0m);
 
+        // Owner earnings are before dividends: no dividend adjustment. In the price currency; N/A without a rate.
         decimal? estimatedReturnOE = null;
-        decimal? averageOwnerEarnings = yearsWithOE > 0 ? totalOwnerEarnings / yearsWithOE : null;
-        // Owner earnings are before dividends: no dividend adjustment.
-        if (averageOwnerEarnings.HasValue && marketCap.HasValue && marketCap.Value != 0m)
-            estimatedReturnOE = 100m * averageOwnerEarnings.Value / marketCap.Value;
+        if (averageOwnerEarnings.HasValue && core.OwnerEarningsToPriceRate.HasValue && marketCap.HasValue && marketCap.Value != 0m)
+            estimatedReturnOE = 100m * averageOwnerEarnings.Value * core.OwnerEarningsToPriceRate.Value / marketCap.Value;
 
         var metrics = new MoatDerivedMetrics(
             averageGrossMargin,
@@ -291,18 +269,18 @@ public class MoatScoringService {
             currentDividendsPaid,
             marketCap,
             pricePerShare,
-            positiveOeYears,
-            totalOeYears,
+            core.PositiveOwnerEarningsYears,
+            core.OwnerEarningsYears,
             capitalReturnYears,
             totalCapitalReturnYears,
             snapshotEquity,
             averageOwnerEarnings,
-            roeCf.HasNonPositiveEquityYear,
-            roeOe.HasNonPositiveEquityYear,
+            core.RoeCashFlowSignFail,
+            core.RoeOwnerEarningsSignFail,
             debtFree,
             latestOperatingIncome);
 
-        return (metrics, trendData);
+        return new MoatComputation(metrics, trendData);
     }
 
     internal static IReadOnlyList<ScoringCheck> EvaluateMoatChecks(MoatDerivedMetrics metrics, int yearsOfData) {
@@ -411,10 +389,67 @@ public class MoatScoringService {
         return checks;
     }
 
+    /// <summary>One company's moat score: the window's yearly data, the metrics, the 13 checks and their counts.</summary>
+    /// <param name="WindowDataByYear">EDGAR's grouped data for the core's window years, by year key.</param>
+    /// <param name="Computation">The metrics and the trend chart's points.</param>
+    /// <param name="Scorecard">The 13 checks.</param>
+    /// <param name="OverallScore">The checks passed.</param>
+    /// <param name="ComputableChecks">The checks not N/A.</param>
+    /// <param name="YearsOfData">The window's years (the core's history years).</param>
+    /// <param name="SharesOutstanding">The newest report's share count (the market cap's); null = none.</param>
+    internal sealed record MoatCompanyScore(
+        IReadOnlyDictionary<int, IReadOnlyDictionary<string, decimal>> WindowDataByYear,
+        MoatComputation Computation,
+        IReadOnlyList<ScoringCheck> Scorecard,
+        int OverallScore,
+        int ComputableChecks,
+        int YearsOfData,
+        long? SharesOutstanding);
+
+    /// <summary>
+    /// Scores one company's moat (E7): the core's eight-year aggregation, then EDGAR's metrics over the same window
+    /// years. A failure is the core's, for the caller to log and count.
+    /// </summary>
+    internal static InnoAndLogic.Scoring.Rules.Common.Result<MoatCompanyScore> ScoreCompany(
+        ulong companyId, IReadOnlyCollection<ScoringConceptValue> values, decimal? pricePerShare, IFxRateSnapshot? rates) {
+        ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
+        long? sharesOutstanding = ScoringService.ResolveSharesOutstanding(grouped.MostRecentSnapshot);
+        InnoAndLogic.Scoring.Rules.Common.Result<MoatAggregation> aggregation =
+            ScoringCoreRunner.AggregateMoat(companyId, values, sharesOutstanding);
+        if (aggregation.IsFailure)
+            return InnoAndLogic.Scoring.Rules.Common.Result<MoatCompanyScore>.Failure(aggregation.ErrorCode, aggregation.ErrorMessage);
+
+        MoatCoreFigures core = MoatCoreFigures.From(
+            aggregation.Value!.Figures, ScoringService.BuildAnnualYearKeys(values), rates);
+
+        var windowDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>(core.WindowYearKeys.Count);
+        foreach (int year in core.WindowYearKeys) {
+            if (grouped.AnnualByYear.TryGetValue(year, out Dictionary<string, decimal>? yearData))
+                windowDataByYear[year] = yearData;
+        }
+
+        MoatComputation computation = ComputeMoatDerivedMetrics(
+            windowDataByYear, grouped.MostRecentSnapshot, core, pricePerShare, sharesOutstanding);
+        int yearsOfData = core.WindowYearKeys.Count;
+        IReadOnlyList<ScoringCheck> scorecard = EvaluateMoatChecks(computation.Metrics, yearsOfData);
+
+        int overallScore = 0;
+        int computableChecks = 0;
+        foreach (ScoringCheck check in scorecard) {
+            if (check.Result != ScoringCheckResult.NotAvailable) {
+                computableChecks++;
+                if (check.Result == ScoringCheckResult.Pass)
+                    overallScore++;
+            }
+        }
+        return InnoAndLogic.Scoring.Rules.Common.Result<MoatCompanyScore>.Success(new MoatCompanyScore(
+            windowDataByYear, computation, scorecard, overallScore, computableChecks, yearsOfData, sharesOutstanding));
+    }
+
     public async Task<Result<MoatScoringResult>> ComputeScore(ulong companyId, CancellationToken ct) {
-        // 1. Get raw scoring data points (8-year window)
+        // 1. Get raw scoring data points (the 8-year window and its opening sheet)
         Result<IReadOnlyCollection<ScoringConceptValue>> dataResult =
-            await _dbmService.GetScoringDataPoints(companyId, MoatConceptNames, 8, ct);
+            await _dbmService.GetScoringDataPoints(companyId, MoatConceptNames, SharedScoringInputs.MoatAnnualReportLimit, ct);
         if (dataResult.IsFailure || dataResult.Value is null)
             return Result<MoatScoringResult>.Failure(ErrorCodes.GenericError, "Failed to fetch scoring data points.");
 
@@ -434,51 +469,31 @@ public class MoatScoringService {
         decimal? pricePerShare = latestPrice?.Close;
         DateOnly? priceDate = latestPrice?.PriceDate;
 
-        // 5. Group and partition raw data
-        ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(dataResult.Value);
+        // 5. Today's FX rates, for a non-USD filer's estimated return
+        Result<IFxRateSnapshot?> ratesResult = await ScoringFxRates.Load(
+            _fxRates, DateOnly.FromDateTime(DateTime.UtcNow), _logger, ct);
+        if (ratesResult.IsFailure)
+            return Result<MoatScoringResult>.Failure(ratesResult);
 
-        var rawDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
-        foreach (KeyValuePair<int, Dictionary<string, decimal>> entry in grouped.AnnualByYear)
-            rawDataByYear[entry.Key] = entry.Value;
-
-        int yearsOfData = grouped.AnnualByYear.Count;
-
-        // 6. Extract shares outstanding from most recent snapshot
-        long? sharesOutstanding = null;
-        decimal? sharesValue = ScoringService.ResolveField(grouped.MostRecentSnapshot, ScoringService.SharesChain, null);
-        if (sharesValue.HasValue)
-            sharesOutstanding = (long)sharesValue.Value;
-
-        // 7. Compute Moat derived metrics
-        (MoatDerivedMetrics metrics, IReadOnlyList<MoatYearMetrics> trendData) = ComputeMoatDerivedMetrics(
-            rawDataByYear, grouped.MostRecentSnapshot, grouped.OldestRetainedEarnings,
-            pricePerShare, sharesOutstanding, grouped.BalanceTypes);
-
-        // 8. Evaluate the 13 checks
-        IReadOnlyList<ScoringCheck> scorecard = EvaluateMoatChecks(metrics, yearsOfData);
-
-        // 9. Count scores
-        int overallScore = 0;
-        int computableChecks = 0;
-        foreach (ScoringCheck check in scorecard) {
-            if (check.Result != ScoringCheckResult.NotAvailable) {
-                computableChecks++;
-                if (check.Result == ScoringCheckResult.Pass)
-                    overallScore++;
-            }
-        }
+        // 6. Score on the core's eight-year window
+        InnoAndLogic.Scoring.Rules.Common.Result<MoatCompanyScore> scoreResult =
+            ScoreCompany(companyId, dataResult.Value, pricePerShare, ratesResult.Value);
+        if (scoreResult.IsFailure)
+            return Result<MoatScoringResult>.Failure(
+                ErrorCodes.GenericError, $"Moat scoring failed ({scoreResult.ErrorCode}): {scoreResult.ErrorMessage}");
+        MoatCompanyScore score = scoreResult.Value!;
 
         var result = new MoatScoringResult(
-            rawDataByYear,
-            metrics,
-            scorecard,
-            trendData,
-            overallScore,
-            computableChecks,
-            yearsOfData,
+            score.WindowDataByYear,
+            score.Computation.Metrics,
+            score.Scorecard,
+            score.Computation.TrendData,
+            score.OverallScore,
+            score.ComputableChecks,
+            score.YearsOfData,
             pricePerShare,
             priceDate,
-            sharesOutstanding);
+            score.SharesOutstanding);
 
         return Result<MoatScoringResult>.Success(result);
     }
@@ -500,10 +515,10 @@ public class MoatScoringService {
     /// individual check results. Reads only; nothing is written.
     /// </summary>
     public async Task<Result<IReadOnlyCollection<CompanyMoatScoreDetail>>> ComputeAllMoatScoreDetails(CancellationToken ct) {
-        // 1. Fetch all scoring data points (8-year window)
+        // 1. Fetch all scoring data points (the 8-year window and its opening sheet)
         _logger?.LogInformation("Fetching moat scoring data points...");
         Result<IReadOnlyCollection<BatchScoringConceptValue>> dataResult =
-            await _dbmService.GetAllScoringDataPoints(MoatConceptNames, 8, ct);
+            await _dbmService.GetAllScoringDataPoints(MoatConceptNames, SharedScoringInputs.MoatAnnualReportLimit, ct);
         if (dataResult.IsFailure || dataResult.Value is null)
             return Result<IReadOnlyCollection<CompanyMoatScoreDetail>>.Failure(
                 ErrorCodes.GenericError, "Failed to fetch batch scoring data points.");
@@ -571,32 +586,23 @@ public class MoatScoringService {
             list.Add(new ScoringConceptValue(bv.ConceptName, bv.Value, bv.ReportDate, bv.BalanceTypeId, bv.FilingTypeId, bv.Unit));
         }
 
-        // 7. Compute moat scores for each company
-        _logger?.LogInformation("Scoring {Count} companies for moat...", dataByCompany.Count);
+        // 7. Today's FX rates, one read for the run
         DateTime now = DateTime.UtcNow;
+        Result<IFxRateSnapshot?> ratesResult = await ScoringFxRates.Load(_fxRates, DateOnly.FromDateTime(now), _logger, ct);
+        if (ratesResult.IsFailure)
+            return Result<IReadOnlyCollection<CompanyMoatScoreDetail>>.Failure(ratesResult);
+        IFxRateSnapshot? rates = ratesResult.Value;
+
+        // 8. Compute moat scores for each company
+        _logger?.LogInformation("Scoring {Count} companies for moat...", dataByCompany.Count);
         var results = new List<CompanyMoatScoreDetail>(dataByCompany.Count);
         int scored = 0;
+        int failed = 0;
         int logInterval = Math.Max(dataByCompany.Count / 10, 1);
 
-        foreach (KeyValuePair<ulong, List<ScoringConceptValue>> entry in dataByCompany) {
-            ulong companyId = entry.Key;
-            List<ScoringConceptValue> values = entry.Value;
-
-            ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
-
-            var rawDataByYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
-            foreach (KeyValuePair<int, Dictionary<string, decimal>> yearEntry in grouped.AnnualByYear)
-                rawDataByYear[yearEntry.Key] = yearEntry.Value;
-
-            int yearsOfData = grouped.AnnualByYear.Count;
-
-            if (yearsOfData == 0)
+        foreach ((ulong companyId, List<ScoringConceptValue> values) in dataByCompany) {
+            if (!ScoringService.HasTenK(values))
                 continue;
-
-            long? sharesOutstanding = null;
-            decimal? sharesValue = ScoringService.ResolveField(grouped.MostRecentSnapshot, ScoringService.SharesChain, null);
-            if (sharesValue.HasValue)
-                sharesOutstanding = (long)sharesValue.Value;
 
             decimal? pricePerShare = null;
             DateOnly? priceDate = null;
@@ -611,21 +617,16 @@ public class MoatScoringService {
                 }
             }
 
-            (MoatDerivedMetrics metrics, _) = ComputeMoatDerivedMetrics(
-                rawDataByYear, grouped.MostRecentSnapshot, grouped.OldestRetainedEarnings,
-                pricePerShare, sharesOutstanding, grouped.BalanceTypes);
-
-            IReadOnlyList<ScoringCheck> scorecard = EvaluateMoatChecks(metrics, yearsOfData);
-
-            int overallScore = 0;
-            int computableChecks = 0;
-            foreach (ScoringCheck check in scorecard) {
-                if (check.Result != ScoringCheckResult.NotAvailable) {
-                    computableChecks++;
-                    if (check.Result == ScoringCheckResult.Pass)
-                        overallScore++;
-                }
+            InnoAndLogic.Scoring.Rules.Common.Result<MoatCompanyScore> scoreResult =
+                ScoreCompany(companyId, values, pricePerShare, rates);
+            if (scoreResult.IsFailure) {
+                failed++;
+                _logger?.LogWarning("Company {CompanyId} not moat-scored ({ErrorCode}): {Error}",
+                    companyId, scoreResult.ErrorCode, scoreResult.ErrorMessage);
+                continue;
             }
+            MoatCompanyScore score = scoreResult.Value!;
+            MoatDerivedMetrics metrics = score.Computation.Metrics;
 
             string cik = "0";
             if (companyLookup.TryGetValue(companyId, out Company? company))
@@ -635,19 +636,21 @@ public class MoatScoringService {
 
             results.Add(new CompanyMoatScoreDetail(new CompanyMoatScoreSummary(
                 companyId, cik, companyName, ticker, exchange,
-                overallScore, computableChecks, yearsOfData,
+                score.OverallScore, score.ComputableChecks, score.YearsOfData,
                 metrics.AverageGrossMargin, metrics.AverageOperatingMargin,
                 metrics.AverageRoeCF, metrics.AverageRoeOE,
                 metrics.EstimatedReturnOE, metrics.RevenueCagr,
                 metrics.CapexRatio, metrics.InterestCoverage,
                 metrics.DebtToEquityRatio, pricePerShare, priceDate,
-                sharesOutstanding, now), scorecard));
+                score.SharesOutstanding, now), score.Scorecard));
 
             scored++;
             if (scored % logInterval == 0)
                 _logger?.LogInformation("Moat scored {Scored}/{Total} companies", scored, dataByCompany.Count);
         }
 
+        if (failed > 0)
+            _logger?.LogWarning("{Failed} companies not moat-scored by the core", failed);
         _logger?.LogInformation("Finished moat scoring {Count} companies", results.Count);
         return Result<IReadOnlyCollection<CompanyMoatScoreDetail>>.Success(results);
     }

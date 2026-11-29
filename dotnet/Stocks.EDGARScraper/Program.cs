@@ -1257,7 +1257,7 @@ internal partial class Program {
         await File.WriteAllLinesAsync(valuePath, valueLines, ct);
         _logger.LogInformation("Wrote {Count} value score rows to {Path}", valueResult.Value.Count, valuePath);
 
-        var moatService = new Stocks.Persistence.Services.MoatScoringService(_dbm!, _logger);
+        var moatService = new Stocks.Persistence.Services.MoatScoringService(_dbm!, _logger, _svp!.GetService<IFxRateReader>());
         Result<IReadOnlyCollection<Stocks.DataModels.Scoring.CompanyMoatScoreDetail>> moatResult =
             await moatService.ComputeAllMoatScoreDetails(ct);
         if (moatResult.IsFailure || moatResult.Value is null)
@@ -1276,7 +1276,7 @@ internal partial class Program {
     }
 
     private static async Task<Result> ComputeAndStoreAllMoatScoresAsync() {
-        var moatService = new Stocks.Persistence.Services.MoatScoringService(_dbm!, _logger);
+        var moatService = new Stocks.Persistence.Services.MoatScoringService(_dbm!, _logger, _svp!.GetService<IFxRateReader>());
         CancellationToken ct = CancellationToken.None;
 
         _logger.LogInformation("Computing moat scores for all companies...");

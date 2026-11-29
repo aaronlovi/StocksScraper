@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using InnoAndLogic.Scoring.Data.Fx;
@@ -474,7 +473,7 @@ public class ScoringService {
         _logger?.LogInformation("Scoring {Count} companies...", dataByCompany.Count);
         DateTime now = DateTime.UtcNow;
         DateOnly scoringDate = asOfDate ?? DateOnly.FromDateTime(now);
-        Result<IFxRateSnapshot?> ratesResult = await LoadRates(scoringDate, ct);
+        Result<IFxRateSnapshot?> ratesResult = await ScoringFxRates.Load(_fxRates, scoringDate, _logger, ct);
         if (ratesResult.IsFailure)
             return Result<IReadOnlyCollection<CompanyScoreDetail>>.Failure(ratesResult);
         IFxRateSnapshot? rates = ratesResult.Value;
@@ -568,7 +567,7 @@ public class ScoringService {
 
         long? sharesOutstanding = ResolveSharesOutstanding(grouped.MostRecentSnapshot);
         DateOnly scoringDate = DateOnly.FromDateTime(DateTime.UtcNow);
-        Result<IFxRateSnapshot?> ratesResult = await LoadRates(scoringDate, ct);
+        Result<IFxRateSnapshot?> ratesResult = await ScoringFxRates.Load(_fxRates, scoringDate, _logger, ct);
         if (ratesResult.IsFailure)
             return Result<ScoringResult>.Failure(ratesResult);
         InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
@@ -594,28 +593,8 @@ public class ScoringService {
         return Result<ScoringResult>.Success(result);
     }
 
-    /// <summary>
-    /// The FX rates for one scoring date, in one read (LLD 10.2): every currency the core's fetchers keep against CAD,
-    /// crossed to USD by the snapshot. Null without a reader. A failed read is an error, not a missing rate.
-    /// </summary>
-    private async Task<Result<IFxRateSnapshot?>> LoadRates(DateOnly scoringDate, CancellationToken ct) {
-        if (_fxRates is null)
-            return Result<IFxRateSnapshot?>.Success(null);
-        InnoAndLogic.Scoring.Rules.Common.Result<IFxRateSnapshot> snapshot =
-            await _fxRates.LoadForScoringDate(RateCurrencies, scoringDate, ct);
-        if (snapshot.IsFailure)
-            return Result<IFxRateSnapshot?>.Failure(ErrorCodes.GenericError, $"FX rates for {scoringDate:yyyy-MM-dd} unavailable: {snapshot.ErrorMessage}");
-        _logger?.LogInformation("FX rates loaded for scoring date {ScoringDate} (month-end {Target})",
-            scoringDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            snapshot.Value!.Target.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        return Result<IFxRateSnapshot?>.Success(snapshot.Value);
-    }
-
-    /// <summary>The rate currencies: USD (the price currency) and every other currency fetched (HLD 6.2).</summary>
-    private static readonly IReadOnlyList<string> RateCurrencies = FxRateRefresher.DefaultCurrencies;
-
     /// <summary>Whether any fact comes from a 10-K: without one there is no annual year to score.</summary>
-    private static bool HasTenK(IReadOnlyCollection<ScoringConceptValue> values) {
+    internal static bool HasTenK(IReadOnlyCollection<ScoringConceptValue> values) {
         foreach (ScoringConceptValue value in values) {
             if (value.FilingTypeId == (int)FilingType.TenK)
                 return true;

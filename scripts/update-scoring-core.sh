@@ -3,8 +3,8 @@
 #   scripts/update-scoring-core.sh vX.Y.Z
 # Downloads the three InnoAndLogic.Scoring.* packages from the GitHub release into dotnet/packages/ (only the .nupkg
 # files are committed; symbols stay on the release), removes the older ones, sets the versions in
-# Stocks.Persistence.csproj (.Rules, .Data) and the test project (.TestCases) and restores. Nothing is changed unless
-# all three references exist and every package downloads.
+# Stocks.DataModels.csproj (.Rules), Stocks.Persistence.csproj (.Data) and the test project (.TestCases) and restores.
+# Nothing is changed unless all three references exist and every package downloads.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -21,6 +21,7 @@ version="${tag#v}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dotnet_dir="$repo_root/dotnet"
 packages="$dotnet_dir/packages"
+datamodels_csproj="$dotnet_dir/Stocks.DataModels/Stocks.DataModels.csproj"
 persistence_csproj="$dotnet_dir/Stocks.Persistence/Stocks.Persistence.csproj"
 tests_csproj="$dotnet_dir/Stocks.EDGARScraper.Tests/Stocks.EDGARScraper.Tests.csproj"
 ids=(InnoAndLogic.Scoring.Rules InnoAndLogic.Scoring.Data InnoAndLogic.Scoring.TestCases)
@@ -29,8 +30,9 @@ base_url="https://github.com/aaronlovi/stocks-scoring-core/releases/download/$ta
 # The project file that references each package.
 csproj_for() {
     case "$1" in
+        InnoAndLogic.Scoring.Rules) echo "$datamodels_csproj" ;;
+        InnoAndLogic.Scoring.Data) echo "$persistence_csproj" ;;
         InnoAndLogic.Scoring.TestCases) echo "$tests_csproj" ;;
-        *) echo "$persistence_csproj" ;;
     esac
 }
 
@@ -69,4 +71,4 @@ echo
 echo "EDGAR now uses stocks-scoring-core $version:"
 ls -1 "$packages"
 echo "Next: dotnet build and dotnet test on dotnet/EDGARScraper.sln, the footprint check if the rules changed"
-echo "(LLD 11.4), then commit dotnet/packages/, the two csproj files and any code changes together."
+echo "(LLD 11.4), then commit dotnet/packages/, the three csproj files and any code changes together."

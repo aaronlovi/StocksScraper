@@ -142,7 +142,7 @@ public static class ScoringCoreAdapter {
             companyId.ToString(CultureInfo.InvariantCulture),
             reportingCurrency,
             group,
-            ExcludeAociFromEconomicEarnings: false,
+            FinancialGroupMap.ExcludesAoci(group),
             years,
             sheets,
             latestSheet,

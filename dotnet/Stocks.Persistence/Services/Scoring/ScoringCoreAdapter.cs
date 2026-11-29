@@ -337,10 +337,6 @@ public static class ScoringCoreAdapter {
     private static AnnualYear ToAnnualYear(
         DateOnly yearEnd, IReadOnlyDictionary<string, decimal> yearData, IReadOnlyDictionary<string, TaxonomyBalanceTypes> balanceTypes) {
         decimal? capex = ScoringService.ResolveField(yearData, ScoringService.CapExChain, null);
-        decimal stockNet = ScoringService.ResolveStockProceeds(yearData)
-            - ScoringService.ResolveField(yearData, ScoringService.StockRepurchaseChain, 0m)!.Value;
-        decimal preferredNet = ScoringService.ResolveField(yearData, ScoringService.PreferredProceedsChain, 0m)!.Value
-            - ScoringService.ResolveField(yearData, ScoringService.PreferredRepurchaseChain, 0m)!.Value;
 
         return new AnnualYear(
             yearEnd,
@@ -358,8 +354,8 @@ public static class ScoringCoreAdapter {
             PpeSales: Math.Abs(FirstNonZero(yearData, PpeSalesChain)),
             ChangeInCash: ScoringService.ResolveField(yearData, ScoringService.CashChangeChain, null),
             NetDebtIssuance: ScoringService.ResolveNetDebtIssuance(yearData),
-            NetCommonIssuance: stockNet,
-            NetPreferredIssuance: preferredNet,
+            NetCommonIssuance: ScoringService.ResolveNetStockIssuance(yearData),
+            NetPreferredIssuance: ScoringService.ResolveNetPreferredIssuance(yearData),
             DividendsPaid: Math.Abs(ScoringService.ResolveField(yearData, ScoringService.DividendsChain, 0m)!.Value));
     }
 

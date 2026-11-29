@@ -355,8 +355,6 @@ public class ScoringService {
         "AssetsCurrent", "LiabilitiesCurrent",
     ];
 
-    private static readonly Dictionary<string, TaxonomyBalanceTypes> EmptyBalanceTypes = new(StringComparer.Ordinal);
-
     public async Task<Result<IReadOnlyCollection<CompanyScoreSummary>>> ComputeAllScores(CancellationToken ct) =>
         ToSummaries(await ComputeAllScoresCore(null, ct));
 
@@ -720,7 +718,6 @@ public class ScoringService {
         return ResolveField(yearData, EquityChain, null);
     }
 
-
     /// <summary>
     /// Total depreciation, depletion and amortization:
     /// 1. DepreciationDepletionAndAmortization outright;
@@ -779,118 +776,6 @@ public class ScoringService {
             }
         }
         return selected;
-    }
-
-    /// <summary>
-    /// Sum-over-sum ROE (E6): the ratio in percent (null when no year enters or the sum of
-    /// average equity is 0), the sign-rule flag, and each entering year's own percentage.
-    /// </summary>
-    internal sealed record SumOverSumRoe(
-        decimal? Value, bool HasNonPositiveEquityYear, IReadOnlyDictionary<int, decimal> YearlyPct);
-
-    /// <summary>
-    /// ROE numerator for the cash-flow variant: net cash flow plus dividends paid (NCF starts
-    /// from the change in cash, so it is after dividends). Null when the year has no cash change.
-    /// </summary>
-    internal static decimal? ComputeYearRoeCfNumerator(IReadOnlyDictionary<string, decimal> yearData) {
-        decimal? grossCashFlow = ResolveField(yearData, CashChangeChain, null);
-        if (!grossCashFlow.HasValue)
-            return null;
-        return ComputeYearNetCashFlow(yearData, grossCashFlow.Value)
-            + ResolveField(yearData, DividendsChain, 0m)!.Value;
-    }
-
-    /// <summary>
-    /// Average equity for one annual year: (opening + closing) / 2, where opening is the equity
-    /// of annual key year - 1. Without a resolvable prior year, the closing equity alone.
-    /// Null when the year's own equity can't be resolved.
-    /// </summary>
-    internal static decimal? ResolveAverageEquity(
-        IReadOnlyDictionary<int, IReadOnlyDictionary<string, decimal>> annualDataByYear, int year) {
-        if (!annualDataByYear.TryGetValue(year, out IReadOnlyDictionary<string, decimal>? yearData))
-            return null;
-        decimal? closing = ResolveEquity(yearData);
-        if (!closing.HasValue)
-            return null;
-        if (annualDataByYear.TryGetValue(year - 1, out IReadOnlyDictionary<string, decimal>? priorData)) {
-            decimal? opening = ResolveEquity(priorData);
-            if (opening.HasValue)
-                return (opening.Value + closing.Value) / 2m;
-        }
-        return closing.Value;
-    }
-
-    /// <summary>
-    /// ROE = 100 * sum of numerators / sum of average equity, over the annual years where both
-    /// resolve (E6). The ratio is null when no year enters or the sum is 0. Sign rule: the
-    /// flag is set when the sum is &lt;= 0 or any entering year's average equity is &lt;= 0, and
-    /// the check then fails; the ratio itself is still shown. Per-year values (numerator over
-    /// that year's average equity) feed the moat trend chart.
-    /// </summary>
-    internal static SumOverSumRoe ComputeSumOverSumRoe(
-        IReadOnlyDictionary<int, IReadOnlyDictionary<string, decimal>> annualDataByYear,
-        Func<IReadOnlyDictionary<string, decimal>, decimal?> numerator) {
-        var sortedYears = new List<int>(annualDataByYear.Keys);
-        sortedYears.Sort();
-
-        decimal totalNumerator = 0m;
-        decimal totalAverageEquity = 0m;
-        bool anyYear = false;
-        bool hasNonPositiveEquityYear = false;
-        var yearlyPct = new Dictionary<int, decimal>();
-
-        foreach (int year in sortedYears) {
-            decimal? yearNumerator = numerator(annualDataByYear[year]);
-            if (!yearNumerator.HasValue)
-                continue;
-            decimal? averageEquity = ResolveAverageEquity(annualDataByYear, year);
-            if (!averageEquity.HasValue)
-                continue;
-
-            anyYear = true;
-            totalNumerator += yearNumerator.Value;
-            totalAverageEquity += averageEquity.Value;
-            if (averageEquity.Value <= 0m)
-                hasNonPositiveEquityYear = true;
-            if (averageEquity.Value != 0m)
-                yearlyPct[year] = 100m * yearNumerator.Value / averageEquity.Value;
-        }
-
-        if (!anyYear)
-            return new SumOverSumRoe(null, false, yearlyPct);
-        if (totalAverageEquity <= 0m)
-            hasNonPositiveEquityYear = true;
-        decimal? roe = totalAverageEquity != 0m ? 100m * totalNumerator / totalAverageEquity : null;
-        return new SumOverSumRoe(roe, hasNonPositiveEquityYear, yearlyPct);
-    }
-
-    /// <summary>
-    /// Owner earnings for one year, shared by the value and moat scores:
-    /// NI + total D&amp;A + deferred tax + other non-cash - capex + WC change. Capex is gross,
-    /// so depreciation is added back with the rest of D&amp;A (it does not cancel).
-    /// Null when the year has no net income, or when it has D&amp;A but no capex tag: its capex
-    /// is unknown, not zero, so the year leaves every owner-earnings average. A year with
-    /// neither capex nor D&amp;A keeps capex 0.
-    /// </summary>
-    internal static decimal? ComputeYearOwnerEarnings(
-        IReadOnlyDictionary<string, decimal> yearData,
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes> balanceTypes) {
-        decimal? netIncome = ResolveField(yearData, NetIncomeChain, null);
-        if (!netIncome.HasValue)
-            return null;
-
-        decimal? capEx = ResolveField(yearData, CapExChain, null);
-        if (!capEx.HasValue && ResolveTotalDa(yearData) > 0m)
-            return null;
-
-        decimal totalDa = ResolveTotalDa(yearData);
-        decimal deferredTax = ResolveDeferredTax(yearData);
-        decimal otherNonCash = ResolveOtherNonCash(yearData);
-        decimal workingCapitalChange = ResolveWorkingCapitalChange(yearData, balanceTypes);
-
-        return netIncome.Value
-            + totalDa + deferredTax + otherNonCash
-            - (capEx ?? 0m) + workingCapitalChange;
     }
 
     /// <summary>
@@ -1097,24 +982,6 @@ public class ScoringService {
         return false;
     }
 
-    /// <summary>
-    /// Net cash flow for one year: the change in cash minus net debt, stock and preferred
-    /// issuance. Shared by the value score and the moat ROE (CF).
-    /// </summary>
-    internal static decimal ComputeYearNetCashFlow(IReadOnlyDictionary<string, decimal> yearData, decimal grossCashFlow) {
-        decimal netDebtIssuance = ResolveNetDebtIssuance(yearData);
-
-        decimal stockProceeds = ResolveStockProceeds(yearData);
-        decimal stockRepurchase = ResolveField(yearData, StockRepurchaseChain, 0m)!.Value;
-        decimal netStockIssuance = stockProceeds - stockRepurchase;
-
-        decimal preferredProceeds = ResolveField(yearData, PreferredProceedsChain, 0m)!.Value;
-        decimal preferredRepurchase = ResolveField(yearData, PreferredRepurchaseChain, 0m)!.Value;
-        decimal netPreferredIssuance = preferredProceeds - preferredRepurchase;
-
-        return grossCashFlow - (netDebtIssuance + netStockIssuance + netPreferredIssuance);
-    }
-
     // Relative tolerance for "a parent covers its children" (rounding in the filings)
     private const decimal ParentCoverTolerance = 0.001m;
 
@@ -1132,30 +999,12 @@ public class ScoringService {
         return (proceeds ?? 0m) - (repayments ?? 0m) + ResolveNetOnlyDebt(yearData) + ResolveNetShortTermDebt(yearData);
     }
 
-    /// <summary>
-    /// Long-term debt proceeds nested per the taxonomy: the instrument lines under long-term,
-    /// long-term under the all-debt total. A parent that is at least the sum of its present
-    /// children (within 0.1%) contains them; a smaller parent is a separate line and both count.
-    /// Proceeds net of issuance costs sit just below gross, so the parent test can't place them:
-    /// they count only when no gross line is reported (E16).
-    /// </summary>
-    internal static decimal ResolveDebtProceeds(IReadOnlyDictionary<string, decimal> yearData) =>
-        ResolveDebtProceedsOrNull(yearData) ?? 0m;
-
     private static decimal? ResolveDebtProceedsOrNull(IReadOnlyDictionary<string, decimal> yearData) {
         decimal? longTerm = NestParent(ValueOrNull(yearData, "ProceedsFromIssuanceOfLongTermDebt"),
             SumDistinctLines(yearData, LongTermDebtProceedsLines));
         decimal? proceeds = NestParent(ValueOrNull(yearData, "ProceedsFromIssuanceOfDebt"), longTerm);
         return proceeds ?? ValueOrNull(yearData, "ProceedsFromDebtNetOfIssuanceCosts");
     }
-
-    /// <summary>
-    /// Debt repayments, the same shape as proceeds. Two us-gaap totals also hold finance-lease
-    /// principal, which stays outside net cash flow: each nests over its debt lines plus the
-    /// lease, and the lease is then taken out again (E16).
-    /// </summary>
-    internal static decimal ResolveDebtRepayments(IReadOnlyDictionary<string, decimal> yearData) =>
-        ResolveDebtRepaymentsOrNull(yearData) ?? 0m;
 
     private static decimal? ResolveDebtRepaymentsOrNull(IReadOnlyDictionary<string, decimal> yearData) {
         decimal lease = ValueOrNull(yearData, "FinanceLeasePrincipalPayments")
@@ -1240,6 +1089,14 @@ public class ScoringService {
         return proceeds - repayments + netLines + commercialPaper;
     }
 
+    /// <summary>Net common stock issuance: <see cref="ResolveStockProceeds"/> less repurchases (the core's NetCommonIssuance).</summary>
+    internal static decimal ResolveNetStockIssuance(IReadOnlyDictionary<string, decimal> yearData) =>
+        ResolveStockProceeds(yearData) - ResolveField(yearData, StockRepurchaseChain, 0m)!.Value;
+
+    /// <summary>Net preferred stock issuance: proceeds less repurchases (the core's NetPreferredIssuance).</summary>
+    internal static decimal ResolveNetPreferredIssuance(IReadOnlyDictionary<string, decimal> yearData) =>
+        ResolveField(yearData, PreferredProceedsChain, 0m)!.Value - ResolveField(yearData, PreferredRepurchaseChain, 0m)!.Value;
+
     /// <summary>
     /// Stock proceeds: the share issuance lines plus the employee-plan total (which contains
     /// option exercises), under the all-equity total. Preferred stock is part of that total,
@@ -1290,195 +1147,6 @@ public class ScoringService {
         if (!children.HasValue) return parent;
         decimal threshold = children.Value - Math.Abs(children.Value) * ParentCoverTolerance;
         return parent.Value >= threshold ? parent.Value : parent.Value + children.Value;
-    }
-
-    /// <summary>
-    /// Computes the maximum buy price:
-    /// min(3 × bookValue, 20 × (avgNCF + dividends), 20 × avgOE) / shares.
-    /// Net cash flow is after dividends paid, so they are added back; owner earnings are
-    /// before dividends. (The tsx formula subtracted dividends from both: counted twice.)
-    /// Returns null if any required input is missing or shares ≤ 0.
-    /// </summary>
-    internal static decimal? ComputeMaxBuyPrice(
-        decimal? bookValue,
-        decimal? averageNetCashFlow,
-        decimal? averageOwnerEarnings,
-        decimal? currentDividendsPaid,
-        long? sharesOutstanding) {
-        if (!bookValue.HasValue || !averageNetCashFlow.HasValue
-            || !averageOwnerEarnings.HasValue || !currentDividendsPaid.HasValue
-            || !sharesOutstanding.HasValue || sharesOutstanding.Value <= 0)
-            return null;
-
-        decimal val1 = 3m * bookValue.Value;
-        decimal val2 = 20m * (averageNetCashFlow.Value + currentDividendsPaid.Value);
-        decimal val3 = 20m * averageOwnerEarnings.Value;
-
-        decimal minVal = val1;
-        if (val2 < minVal) minVal = val2;
-        if (val3 < minVal) minVal = val3;
-
-        return minVal / sharesOutstanding.Value;
-    }
-
-    /// <summary>
-    /// Computes the percentage upside: (maxBuyPrice - pricePerShare) / pricePerShare × 100.
-    /// Returns null if either input is missing or price is zero.
-    /// </summary>
-    internal static decimal? ComputePercentageUpside(decimal? maxBuyPrice, decimal? pricePerShare) {
-        if (!maxBuyPrice.HasValue || !pricePerShare.HasValue || pricePerShare.Value == 0m)
-            return null;
-
-        return (maxBuyPrice.Value - pricePerShare.Value) / pricePerShare.Value * 100m;
-    }
-
-    internal static DerivedMetrics ComputeDerivedMetrics(
-        IReadOnlyDictionary<int, IReadOnlyDictionary<string, decimal>> annualDataByYear,
-        IReadOnlyDictionary<string, decimal> mostRecentSnapshot,
-        decimal? oldestRetainedEarnings,
-        decimal? pricePerShare,
-        long? sharesOutstanding,
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes>? balanceTypes = null) {
-
-        if (annualDataByYear.Count == 0)
-            return new DerivedMetrics(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
-
-        // Balance sheet values from most recent snapshot (may be quarterly)
-        decimal? equity = ResolveEquity(mostRecentSnapshot);
-        decimal? goodwill = ResolveField(mostRecentSnapshot, GoodwillChain, 0m);
-        decimal? intangibles = ResolveField(mostRecentSnapshot, IntangiblesChain, 0m);
-        decimal? debt = ResolveTotalDebt(mostRecentSnapshot);
-        decimal? retainedEarnings = ResolveField(mostRecentSnapshot, RetainedEarningsChain, null);
-
-        // Book Value
-        decimal? bookValue = null;
-        if (equity.HasValue)
-            bookValue = equity.Value - (goodwill!.Value + intangibles!.Value);
-
-        // Market Cap
-        decimal? marketCap = null;
-        if (pricePerShare.HasValue && sharesOutstanding.HasValue)
-            marketCap = pricePerShare.Value * sharesOutstanding.Value;
-
-        // Ratios
-        decimal? debtToEquityRatio = null;
-        if (debt.HasValue && equity.HasValue && equity.Value != 0m)
-            debtToEquityRatio = debt.Value / equity.Value;
-
-        decimal? priceToBookRatio = null;
-        if (marketCap.HasValue && bookValue.HasValue && bookValue.Value != 0m)
-            priceToBookRatio = marketCap.Value / bookValue.Value;
-
-        decimal? debtToBookRatio = null;
-        if (debt.HasValue && bookValue.HasValue && bookValue.Value != 0m)
-            debtToBookRatio = debt.Value / bookValue.Value;
-
-        // Per-year computations for averages and totals (annual only)
-        var sortedYears = new List<int>(annualDataByYear.Keys);
-        sortedYears.Sort();
-
-        decimal totalNetCashFlow = 0m;
-        decimal totalOwnerEarnings = 0m;
-        decimal totalDividends = 0m;
-        decimal totalStockIssuance = 0m;
-        decimal totalPreferredIssuance = 0m;
-        int yearsWithNCF = 0;
-        int yearsWithOE = 0;
-        bool hasAnyCashFlow = false;
-        bool hasAnyOwnerEarnings = false;
-
-        foreach (int year in sortedYears) {
-            IReadOnlyDictionary<string, decimal> yearData = annualDataByYear[year];
-
-            // Net Cash Flow for this year
-            decimal? grossCashFlow = ResolveField(yearData, CashChangeChain, null);
-            if (grossCashFlow.HasValue) {
-                hasAnyCashFlow = true;
-                decimal netCashFlow = ComputeYearNetCashFlow(yearData, grossCashFlow.Value);
-                totalNetCashFlow += netCashFlow;
-                yearsWithNCF++;
-            }
-
-            // Owner Earnings for this year (null: no net income, or capex unknown)
-            decimal? yearOwnerEarnings = ComputeYearOwnerEarnings(yearData, balanceTypes ?? EmptyBalanceTypes);
-            if (yearOwnerEarnings.HasValue) {
-                hasAnyOwnerEarnings = true;
-                decimal ownerEarnings = yearOwnerEarnings.Value;
-                totalOwnerEarnings += ownerEarnings;
-                yearsWithOE++;
-            }
-
-            // Accumulate totals for Adjusted Retained Earnings. The oldest retained earnings
-            // (check 13's baseline) is the oldest annual balance, which already contains the
-            // oldest year's flows, so only later years count (E11).
-            if (year == sortedYears[0])
-                continue;
-            decimal dividends = ResolveField(yearData, DividendsChain, 0m)!.Value;
-            totalDividends += dividends;
-
-            decimal stockProc = ResolveStockProceeds(yearData);
-            decimal stockRepurch = ResolveField(yearData, StockRepurchaseChain, 0m)!.Value;
-            totalStockIssuance += (stockProc - stockRepurch);
-
-            decimal prefProc = ResolveField(yearData, PreferredProceedsChain, 0m)!.Value;
-            decimal prefRepurch = ResolveField(yearData, PreferredRepurchaseChain, 0m)!.Value;
-            totalPreferredIssuance += (prefProc - prefRepurch);
-        }
-
-        // Averages
-        decimal? averageNetCashFlow = null;
-        if (hasAnyCashFlow && yearsWithNCF > 0)
-            averageNetCashFlow = totalNetCashFlow / yearsWithNCF;
-
-        decimal? averageOwnerEarnings = null;
-        if (hasAnyOwnerEarnings && yearsWithOE > 0)
-            averageOwnerEarnings = totalOwnerEarnings / yearsWithOE;
-
-        // ROE: sum of numerators over sum of average equity (E6)
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes> types = balanceTypes ?? EmptyBalanceTypes;
-        SumOverSumRoe roeCf = ComputeSumOverSumRoe(annualDataByYear, ComputeYearRoeCfNumerator);
-        SumOverSumRoe roeOe = ComputeSumOverSumRoe(annualDataByYear, yearData => ComputeYearOwnerEarnings(yearData, types));
-        decimal? averageRoeCF = roeCf.Value;
-        decimal? averageRoeOE = roeOe.Value;
-
-        // Adjusted Retained Earnings (current RE from snapshot, totals from annual)
-        decimal? adjustedRetainedEarnings = null;
-        if (retainedEarnings.HasValue)
-            adjustedRetainedEarnings = retainedEarnings.Value + totalDividends
-                - totalStockIssuance - totalPreferredIssuance;
-
-        // Current dividends from most recent annual year (duration concept, not balance sheet)
-        int mostRecentAnnualYear = sortedYears[sortedYears.Count - 1];
-        decimal? currentDividendsPaid = ResolveField(annualDataByYear[mostRecentAnnualYear], DividendsChain, 0m);
-
-        // Estimated Returns. NCF is after dividends paid (it starts from the change in cash), so
-        // they are added back; owner earnings are before dividends and need no adjustment.
-        decimal? estimatedReturnCF = null;
-        if (averageNetCashFlow.HasValue && currentDividendsPaid.HasValue && marketCap.HasValue && marketCap.Value != 0m)
-            estimatedReturnCF = 100m * (averageNetCashFlow.Value + currentDividendsPaid.Value) / marketCap.Value;
-
-        decimal? estimatedReturnOE = null;
-        if (averageOwnerEarnings.HasValue && marketCap.HasValue && marketCap.Value != 0m)
-            estimatedReturnOE = 100m * averageOwnerEarnings.Value / marketCap.Value;
-
-        return new DerivedMetrics(
-            bookValue,
-            marketCap,
-            debtToEquityRatio,
-            priceToBookRatio,
-            debtToBookRatio,
-            adjustedRetainedEarnings,
-            oldestRetainedEarnings,
-            averageNetCashFlow,
-            averageOwnerEarnings,
-            averageRoeCF,
-            averageRoeOE,
-            estimatedReturnCF,
-            estimatedReturnOE,
-            currentDividendsPaid,
-            equity,
-            roeCf.HasNonPositiveEquityYear,
-            roeOe.HasNonPositiveEquityYear);
     }
 
     internal static IReadOnlyList<ScoringCheck> EvaluateChecks(DerivedMetrics metrics, int yearsOfData) {

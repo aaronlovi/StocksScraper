@@ -71,25 +71,6 @@ public class TotalDebtTests {
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_ShortTermOnlyDebt_GivesNonZeroDebtRatios() {
-        var annualData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 1000m,
-                ["NetIncomeLoss"] = 100m,
-            },
-        };
-        var snapshot = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 1000m,
-            ["ShortTermBorrowings"] = 600m,
-        };
-
-        DerivedMetrics metrics = ScoringService.ComputeDerivedMetrics(annualData, snapshot, null, null, null);
-
-        Assert.Equal(0.6m, metrics.DebtToEquityRatio);
-        Assert.Equal(0.6m, metrics.DebtToBookRatio);
-    }
-
-    [Fact]
     public void ComputeMoatDerivedMetrics_DebtToEquity_IncludesCurrentDebt() {
         var annualData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
             [2022] = new Dictionary<string, decimal> { ["NetIncomeLoss"] = 100m },

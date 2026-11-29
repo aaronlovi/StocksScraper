@@ -833,162 +833,52 @@ public class ScoringServiceTests {
 
     #region ComputeDerivedMetrics tests
 
-    private static Dictionary<int, IReadOnlyDictionary<string, decimal>> MakeSingleYearData(
-        int year, Dictionary<string, decimal> data) {
-        return new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [year] = data,
-        };
-    }
-
-    /// <summary>
-    /// Adapter for tests that use the old ComputeDerivedMetrics signature.
-    /// Derives mostRecentSnapshot and oldestRetainedEarnings from annual data
-    /// (simulating the all-10-K case where annual = most recent).
-    /// </summary>
-    private static DerivedMetrics CallComputeDerivedMetrics(
-        Dictionary<int, IReadOnlyDictionary<string, decimal>> rawData,
-        decimal? pricePerShare,
-        long? sharesOutstanding,
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes>? balanceTypes = null) {
-        // Find most recent and oldest years
-        int mostRecentYear = int.MinValue;
-        int oldestYear = int.MaxValue;
-        foreach (int year in rawData.Keys) {
-            if (year > mostRecentYear) mostRecentYear = year;
-            if (year < oldestYear) oldestYear = year;
-        }
-
-        var mostRecentSnapshot = rawData.Count > 0
-            ? rawData[mostRecentYear]
-            : (IReadOnlyDictionary<string, decimal>)new Dictionary<string, decimal>();
-
-        decimal? oldestRetainedEarnings = null;
-        if (rawData.Count > 0 && rawData.ContainsKey(oldestYear))
-            oldestRetainedEarnings = ScoringService.ResolveField(rawData[oldestYear], ScoringService.RetainedEarningsChain, null);
-
-        return ScoringService.ComputeDerivedMetrics(
-            rawData, mostRecentSnapshot, oldestRetainedEarnings,
-            pricePerShare, sharesOutstanding, balanceTypes);
-    }
-
     [Fact]
-    public void ComputeDerivedMetrics_BookValue_SubtractsGoodwillAndIntangibles() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 500_000_000m,
-            ["Goodwill"] = 100_000_000m,
-            ["IntangibleAssetsNetExcludingGoodwill"] = 50_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        Assert.Equal(350_000_000m, metrics.BookValue);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_BookValue_DefaultsGoodwillToZero() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 500_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        Assert.Equal(500_000_000m, metrics.BookValue);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_AdjustedRetainedEarnings_IncludesDividendsAndIssuance() {
-        // 3 years of data with dividends and stock issuance
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2022] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 80_000_000m,
-                ["PaymentsOfDividends"] = 5_000_000m,
-                ["ProceedsFromIssuanceOfCommonStock"] = 2_000_000m,
-                ["PaymentsForRepurchaseOfCommonStock"] = 1_000_000m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 90_000_000m,
-                ["PaymentsOfDividends"] = 6_000_000m,
-                ["ProceedsFromIssuanceOfCommonStock"] = 3_000_000m,
-                ["PaymentsForRepurchaseOfCommonStock"] = 0m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 500_000_000m,
-                ["RetainedEarningsAccumulatedDeficit"] = 100_000_000m,
-                ["PaymentsOfDividends"] = 7_000_000m,
-                ["ProceedsFromIssuanceOfCommonStock"] = 1_000_000m,
-                ["PaymentsForRepurchaseOfCommonStock"] = 0m,
-            },
-        };
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // Current RE = 100M. The oldest year (2022) is the baseline: its flows are
-        // already inside the oldest RE, so only 2023 and 2024 count (E11).
-        // Dividends = 6 + 7 = 13M
-        // Stock issuance (net) = (3-0) + (1-0) = 4M
-        // Adjusted = 100 + 13 - 4 - 0 = 109M
-        Assert.NotNull(metrics.AdjustedRetainedEarnings);
-        Assert.Equal(109_000_000m, metrics.AdjustedRetainedEarnings!.Value);
-
-        // Oldest RE = 80M (from 2022)
-        Assert.Equal(80_000_000m, metrics.OldestRetainedEarnings);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_SubtractsFinancingFromGross() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_StripsNetDebtAndStockIssuance() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfLongTermDebt"] = 10_000_000m,
             ["RepaymentsOfLongTermDebt"] = 5_000_000m,
             ["ProceedsFromIssuanceOfCommonStock"] = 3_000_000m,
             ["PaymentsForRepurchaseOfCommonStock"] = 1_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - ((10-5) + (3-1) + 0) = 50 - (5 + 2 + 0) = 50 - 7 = 43M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(43_000_000m, metrics.AverageNetCashFlow!.Value);
+        // (10 - 5) debt + (3 - 1) stock
+        Assert.Equal(7_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToRepaymentsOfDebt() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToRepaymentsOfDebt() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfLongTermDebt"] = 40_000_000m,
             ["RepaymentsOfDebt"] = 20_000_000m, // fallback (no RepaymentsOfLongTermDebt)
             ["ProceedsFromIssuanceOfCommonStock"] = 3_000_000m,
             ["PaymentsForRepurchaseOfCommonStock"] = 1_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - ((40-20) + (3-1) + 0) = 50 - (20 + 2) = 50 - 22 = 28M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(28_000_000m, metrics.AverageNetCashFlow!.Value);
+        // (40 - 20) debt + (3 - 1) stock
+        Assert.Equal(22_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToRepaymentsOfConvertibleDebt() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToRepaymentsOfConvertibleDebt() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfDebt"] = 6_000_000m, // fallback (no LT variant)
             ["RepaymentsOfConvertibleDebt"] = 2_500_000m, // fallback (no LT or generic)
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - ((6-2.5) + 0 + 0) = 50 - 3.5 = 46.5M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(46_500_000m, metrics.AverageNetCashFlow!.Value);
+        // 6 - 2.5
+        Assert.Equal(3_500_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_PrefersRepaymentsOfLongTermDebtOverGeneric() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_AllDebtTotalsCoverTheirLongTermChildren() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfLongTermDebt"] = 10_000_000m,
@@ -996,311 +886,111 @@ public class ScoringServiceTests {
             ["RepaymentsOfDebt"] = 8_000_000m, // all-debt total, covers the long-term 5M
             ["RepaymentsOfConvertibleDebt"] = 3_000_000m, // child of the long-term 5M
             ["ProceedsFromIssuanceOfDebt"] = 12_000_000m, // all-debt total, covers the long-term 10M
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // Nested per the taxonomy, each parent covering its children: proceeds 12M (total),
-        // repayments 8M (total). NCF = 50M - (12 - 8) = 46M. (This test used to assert 45M:
-        // first-found took the long-term lines and ignored the larger all-debt totals.)
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(46_000_000m, metrics.AverageNetCashFlow!.Value);
+        // Nested per the taxonomy: proceeds 12M (total), repayments 8M (total)
+        Assert.Equal(4_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToStockOptionsExercised() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToStockOptionsExercised() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromStockOptionsExercised"] = 4_000_000m, // fallback (no IssuanceOfCommonStock)
             ["PaymentsForRepurchaseOfCommonStock"] = 1_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - (0 + (4-1) + 0) = 50 - 3 = 47M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(47_000_000m, metrics.AverageNetCashFlow!.Value);
+        // 4 - 1
+        Assert.Equal(3_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToRepurchaseOfEquity() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToRepurchaseOfEquity() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfCommonStock"] = 3_000_000m,
             ["PaymentsForRepurchaseOfEquity"] = 2_000_000m, // fallback (no RepurchaseOfCommonStock)
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - (0 + (3-2) + 0) = 50 - 1 = 49M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(49_000_000m, metrics.AverageNetCashFlow!.Value);
+        // 3 - 2
+        Assert.Equal(1_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToSeniorDebtConcepts() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToSeniorDebtConcepts() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfSeniorLongTermDebt"] = 15_000_000m,
             ["RepaymentsOfSeniorDebt"] = 5_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - ((15-5) + 0 + 0) = 50 - 10 = 40M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(40_000_000m, metrics.AverageNetCashFlow!.Value);
+        // 15 - 5
+        Assert.Equal(10_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToRepaymentsOfNotesPayable() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void NetFinancing_FallsBackToRepaymentsOfNotesPayable() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["ProceedsFromIssuanceOfDebt"] = 8_000_000m,
             ["RepaymentsOfNotesPayable"] = 3_000_000m, // fallback (no LT/generic/convertible)
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M - ((8-3) + 0 + 0) = 50 - 5 = 45M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(45_000_000m, metrics.AverageNetCashFlow!.Value);
+        // 8 - 3
+        Assert.Equal(5_000_000m, NetFinancing.Of(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToDividendsCommonStockCash() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void DividendsChain_FallsBackToDividendsCommonStockCash() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
             ["NetIncomeLoss"] = 40_000_000m,
             ["DividendsCommonStockCash"] = 5_000_000m, // fallback (no PaymentsOfDividends/Common/Dividends)
-        });
+        };
 
-        // Price = 100, Shares = 10M → MarketCap = 1B
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 100m, 10_000_000);
-
-        // Dividends should be picked up from fallback
-        Assert.NotNull(metrics.CurrentDividendsPaid);
-        Assert.Equal(5_000_000m, metrics.CurrentDividendsPaid!.Value);
+        Assert.Equal(5_000_000m, ScoringService.ResolveField(data, ScoringService.DividendsChain, null));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_NetCashFlow_FallsBackToCashChangeExcludingFx() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void CashChangeChain_FallsBackToCashChangeExcludingFx() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect"] = 50_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // NCF = 50M (no financing items)
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(50_000_000m, metrics.AverageNetCashFlow!.Value);
+        Assert.Equal(50_000_000m, ScoringService.ResolveField(data, ScoringService.CashChangeChain, null));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_OwnerEarnings_FallsBackToDepreciationAndAmortization() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void ResolveTotalDa_FallsBackToDepreciationAndAmortization() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["NetIncomeLoss"] = 30_000_000m,
             ["DepreciationAndAmortization"] = 8_000_000m, // fallback (no DepreciationDepletionAndAmortization)
             ["Depreciation"] = 5_000_000m,
             // A capex tag: without one, a year with D&A has unknown capex and leaves the average
             ["PaymentsToAcquirePropertyPlantAndEquipment"] = 2_000_000m,
-        });
+        };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // OE = 30 + 8 (D&A, depreciation included) - 2 = 36M. Before E1 the add-back was
-        // D&A - depreciation (3M): depreciation was never added back.
-        Assert.NotNull(metrics.AverageOwnerEarnings);
-        Assert.Equal(36_000_000m, metrics.AverageOwnerEarnings!.Value);
+        // The D&A total (depreciation included), not D&A less depreciation (E1)
+        Assert.Equal(8_000_000m, ScoringService.ResolveTotalDa(data));
     }
 
     [Fact]
-    public void ComputeDerivedMetrics_OwnerEarnings_UsesOtherNonCashComponents() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void ResolveOtherNonCash_NetsExpenseAndIncome() {
+        var data = new Dictionary<string, decimal> {
             ["StockholdersEquity"] = 500_000_000m,
             ["NetIncomeLoss"] = 30_000_000m,
             ["OtherNoncashExpense"] = 3_000_000m,
             ["OtherNoncashIncome"] = 1_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // OE = 30 + 0 + 0 + (3-1) - 0 + 0 = 32M
-        Assert.NotNull(metrics.AverageOwnerEarnings);
-        Assert.Equal(32_000_000m, metrics.AverageOwnerEarnings!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_OwnerEarnings_SimplifiedFormula() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 500_000_000m,
-            ["NetIncomeLoss"] = 30_000_000m,
-            ["Depletion"] = 1_000_000m,
-            ["AmortizationOfIntangibleAssets"] = 2_000_000m,
-            ["DeferredIncomeTaxExpenseBenefit"] = 3_000_000m,
-            ["OtherNoncashIncomeExpense"] = 500_000m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 10_000_000m,
-            ["IncreaseDecreaseInOperatingCapital"] = -2_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // Taxonomy signs: OtherNoncashIncomeExpense +0.5 is income (-0.5); operating capital
-        // -2 is a decrease (+2 cash). OE = 30 + 1 + 2 + 3 - 0.5 - 10 + 2 = 27.5M
-        // (this test used to assert 24.5M, the old signs).
-        Assert.NotNull(metrics.AverageOwnerEarnings);
-        Assert.Equal(27_500_000m, metrics.AverageOwnerEarnings!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_Averages_DivideBySumOfYears() {
-        // 3 years, each with different NCF-contributing values
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2022] = new Dictionary<string, decimal> {
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 10_000_000m,
-                ["NetIncomeLoss"] = 5_000_000m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 20_000_000m,
-                ["NetIncomeLoss"] = 15_000_000m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 500_000_000m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 30_000_000m,
-                ["NetIncomeLoss"] = 25_000_000m,
-            },
         };
 
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // Average NCF = (10 + 20 + 30) / 3 = 20M (no financing items to subtract)
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(20_000_000m, metrics.AverageNetCashFlow!.Value);
-
-        // Average OE = (5 + 15 + 25) / 3 = 15M (no non-cash or capex items)
-        Assert.NotNull(metrics.AverageOwnerEarnings);
-        Assert.Equal(15_000_000m, metrics.AverageOwnerEarnings!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_AverageRoeCF_AcrossMultipleYears() {
-        // Each year has cash flow and equity for ROE(CF) computation
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2022] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 200_000_000m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 20_000_000m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 250_000_000m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 30_000_000m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 400_000_000m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 40_000_000m,
-            },
-        };
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // E6: average equity 2022 = 200 (no prior year), 2023 = (200+250)/2 = 225,
-        // 2024 = (250+400)/2 = 325; ROE = 100 * (20+30+40) / (200+225+325) = 12%
-        Assert.NotNull(metrics.AverageRoeCF);
-        Assert.Equal(12m, metrics.AverageRoeCF!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_AverageRoeOE_AcrossMultipleYears() {
-        // Each year has net income (for OE) and equity
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2022] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 200_000_000m,
-                ["NetIncomeLoss"] = 20_000_000m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 250_000_000m,
-                ["NetIncomeLoss"] = 30_000_000m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 400_000_000m,
-                ["NetIncomeLoss"] = 40_000_000m,
-            },
-        };
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        // OE per year = NetIncome (no non-cash or capex items)
-        // E6: ROE = 100 * (20+30+40) / (200+225+325) = 12% (see the CF test)
-        Assert.NotNull(metrics.AverageRoeOE);
-        Assert.Equal(12m, metrics.AverageRoeOE!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_AverageRoeCF_NullWhenNoCashFlow() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 200_000_000m,
-            ["NetIncomeLoss"] = 30_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        Assert.Null(metrics.AverageRoeCF);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_AverageRoeOE_NullWhenNoNetIncome() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 200_000_000m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 30_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        Assert.Null(metrics.AverageRoeOE);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_EstimatedReturn_Formula() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 500_000_000m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50_000_000m,
-            ["NetIncomeLoss"] = 40_000_000m,
-            ["PaymentsOfDividends"] = 5_000_000m,
-        });
-
-        // Price = 100, Shares = 10M → MarketCap = 1B
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 100m, 10_000_000);
-
-        Assert.Equal(1_000_000_000m, metrics.MarketCap);
-
-        // The 50M change in cash is already after the 5M of dividends, so they are added back:
-        // EstReturn_CF = 100 × (50M + 5M) / 1B = 5.5%. (Used to subtract them again: 4.5%.)
-        Assert.NotNull(metrics.EstimatedReturnCF);
-        Assert.Equal(5.5m, metrics.EstimatedReturnCF!.Value);
-
-        // EstReturn_OE = 100 × 40M / 1B = 4% (owner earnings are before dividends; used to be 3.5%)
-        Assert.NotNull(metrics.EstimatedReturnOE);
-        Assert.Equal(4m, metrics.EstimatedReturnOE!.Value);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_ReturnsNullMetrics_WhenEquityMissing() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 30_000_000m,
-        });
-
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 150m, 1_000_000);
-
-        Assert.Null(metrics.BookValue);
-        Assert.Null(metrics.DebtToEquityRatio);
-        Assert.Null(metrics.PriceToBookRatio);
-        Assert.Null(metrics.DebtToBookRatio);
+        Assert.Equal(2_000_000m, ScoringService.ResolveOtherNonCash(data));
     }
 
     #endregion
@@ -1368,58 +1058,6 @@ public class ScoringServiceTests {
 
         Assert.Empty(grouped.AnnualByYear);
         Assert.Equal(300_000_000m, grouped.MostRecentSnapshot["StockholdersEquity"]);
-    }
-
-    [Fact]
-    public void ComputeDerivedMetrics_QuarterlyBalanceSheet_AnnualAverages() {
-        // Annual data: 2 years
-        var annualData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 400_000_000m,
-                ["Goodwill"] = 50_000_000m,
-                ["LongTermDebt"] = 100_000_000m,
-                ["NetIncomeLoss"] = 40_000_000m,
-                ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect"] = 30_000_000m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 500_000_000m,
-                ["Goodwill"] = 50_000_000m,
-                ["LongTermDebt"] = 100_000_000m,
-                ["NetIncomeLoss"] = 50_000_000m,
-                ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect"] = 40_000_000m,
-            },
-        };
-
-        // Most recent snapshot from 10-Q with updated balance sheet
-        var mostRecentSnapshot = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 520_000_000m,
-            ["Goodwill"] = 55_000_000m,
-            ["LongTermDebt"] = 90_000_000m,
-            ["RetainedEarningsAccumulatedDeficit"] = 300_000_000m,
-        };
-
-        decimal? oldestRetainedEarnings = 200_000_000m;
-
-        DerivedMetrics metrics = ScoringService.ComputeDerivedMetrics(
-            annualData, mostRecentSnapshot, oldestRetainedEarnings, 150m, 1_000_000);
-
-        // Balance sheet values should come from quarterly snapshot
-        // BookValue = Equity(520M) - Goodwill(55M) - Intangibles(0) = 465M
-        Assert.Equal(465_000_000m, metrics.BookValue);
-        // Debt-to-Equity = 90M / 520M
-        Assert.NotNull(metrics.DebtToEquityRatio);
-        Assert.Equal(90_000_000m / 520_000_000m, metrics.DebtToEquityRatio!.Value);
-
-        // Cash flow averages from annual data: (30M + 40M) / 2 = 35M
-        Assert.NotNull(metrics.AverageNetCashFlow);
-        Assert.Equal(35_000_000m, metrics.AverageNetCashFlow!.Value);
-
-        // OE averages from annual data: (40M + 50M) / 2 = 45M (no non-cash or capex)
-        Assert.NotNull(metrics.AverageOwnerEarnings);
-        Assert.Equal(45_000_000m, metrics.AverageOwnerEarnings!.Value);
-
-        // Oldest retained earnings passed directly
-        Assert.Equal(200_000_000m, metrics.OldestRetainedEarnings);
     }
 
     #endregion
@@ -1521,104 +1159,8 @@ public class ScoringServiceTests {
 
     #endregion
 
-    #region ComputeMaxBuyPrice tests
-
-    [Fact]
-    public void ComputeMaxBuyPrice_TypicalValues_ReturnsMinimumDividedByShares() {
-        // bookValue = 600M, avgNCF = 50M, avgOE = 40M, dividends = 5M, shares = 10M
-        // val1 = 3 × 600M = 1800M
-        // val2 = 20 × (50M + 5M) = 1100M  (NCF is after dividends: add them back)
-        // val3 = 20 × 40M = 800M  ← min   (OE is before dividends)
-        // maxBuyPrice = 800M / 10M = 80   (used to subtract dividends twice: 70)
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            600_000_000m, 50_000_000m, 40_000_000m, 5_000_000m, 10_000_000);
-
-        Assert.NotNull(result);
-        Assert.Equal(80m, result!.Value);
-    }
-
-    [Fact]
-    public void ComputeMaxBuyPrice_ReturnsNull_WhenBookValueMissing() {
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            null, 50_000_000m, 40_000_000m, 5_000_000m, 10_000_000);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputeMaxBuyPrice_ReturnsNull_WhenSharesZero() {
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            600_000_000m, 50_000_000m, 40_000_000m, 5_000_000m, 0);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputeMaxBuyPrice_ReturnsNull_WhenSharesNegative() {
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            600_000_000m, 50_000_000m, 40_000_000m, 5_000_000m, -1);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputeMaxBuyPrice_ReturnsNull_WhenAvgNCFMissing() {
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            600_000_000m, null, 40_000_000m, 5_000_000m, 10_000_000);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputeMaxBuyPrice_ReturnsNull_WhenDividendsMissing() {
-        decimal? result = ScoringService.ComputeMaxBuyPrice(
-            600_000_000m, 50_000_000m, 40_000_000m, null, 10_000_000);
-
-        Assert.Null(result);
-    }
-
-    #endregion
 
     #region ComputePercentageUpside tests
-
-    [Fact]
-    public void ComputePercentageUpside_TypicalValues_ReturnsCorrectPercentage() {
-        // maxBuyPrice = 70, price = 50 → upside = (70-50)/50 × 100 = 40%
-        decimal? result = ScoringService.ComputePercentageUpside(70m, 50m);
-
-        Assert.NotNull(result);
-        Assert.Equal(40m, result!.Value);
-    }
-
-    [Fact]
-    public void ComputePercentageUpside_Negative_WhenOverpriced() {
-        // maxBuyPrice = 30, price = 50 → upside = (30-50)/50 × 100 = -40%
-        decimal? result = ScoringService.ComputePercentageUpside(30m, 50m);
-
-        Assert.NotNull(result);
-        Assert.Equal(-40m, result!.Value);
-    }
-
-    [Fact]
-    public void ComputePercentageUpside_ReturnsNull_WhenMaxBuyPriceMissing() {
-        decimal? result = ScoringService.ComputePercentageUpside(null, 50m);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputePercentageUpside_ReturnsNull_WhenPriceZero() {
-        decimal? result = ScoringService.ComputePercentageUpside(70m, 0m);
-
-        Assert.Null(result);
-    }
-
-    [Fact]
-    public void ComputePercentageUpside_ReturnsNull_WhenPriceMissing() {
-        decimal? result = ScoringService.ComputePercentageUpside(70m, null);
-
-        Assert.Null(result);
-    }
 
     [Fact]
     public void EvaluateChecks_AverageRoeCF_PassesAt10Percent() {
@@ -1777,200 +1319,6 @@ public class ScoringServiceTests {
 
     #region Sign rule (P1) tests
 
-    private static ScoringCheckResult CheckResult(IReadOnlyList<ScoringCheck> checks, int number) {
-        foreach (ScoringCheck check in checks) {
-            if (check.CheckNumber == number)
-                return check.Result;
-        }
-        throw new InvalidOperationException($"No check {number}");
-    }
-
-    private static IReadOnlyList<ScoringCheck> EvaluateSingleYear(
-        Dictionary<string, decimal> data, decimal? price = null, long? shares = null) {
-        DerivedMetrics metrics = CallComputeDerivedMetrics(MakeSingleYearData(2024, data), price, shares);
-        return ScoringService.EvaluateChecks(metrics, 5);
-    }
-
-    [Fact]
-    public void SignRule_NegativeEquity_DebtToEquityFails_AndRatioStillDisplayed() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = -100m, ["LongTermDebt"] = 500m };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(MakeSingleYearData(2024, data), null, null);
-
-        Assert.Equal(-5m, metrics.DebtToEquityRatio);
-        Assert.Equal(-100m, metrics.Equity);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(ScoringService.EvaluateChecks(metrics, 5), 1));
-    }
-
-    [Fact]
-    public void SignRule_NegativeEquityWithNoDebtTag_DebtToEquityFails() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = -100m };
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(EvaluateSingleYear(data), 1));
-    }
-
-    [Fact]
-    public void SignRule_ZeroEquity_DebtToEquityFails() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = 0m, ["LongTermDebt"] = 500m };
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(EvaluateSingleYear(data), 1));
-    }
-
-    [Fact]
-    public void SignRule_PositiveEquity_DebtToEquityUnchanged() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = 1000m, ["LongTermDebt"] = 100m };
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(EvaluateSingleYear(data), 1));
-    }
-
-    [Fact]
-    public void SignRule_NoEquity_DebtToEquityStaysNotAvailable() {
-        var data = new Dictionary<string, decimal> { ["LongTermDebt"] = 100m };
-        Assert.Equal(ScoringCheckResult.NotAvailable, CheckResult(EvaluateSingleYear(data), 1));
-    }
-
-    [Fact]
-    public void SignRule_NegativeBookValue_PriceToBookAndDebtToBookFail() {
-        // Equity 100, goodwill 300: book value -200
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 100m, ["Goodwill"] = 300m, ["LongTermDebt"] = 500m,
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(MakeSingleYearData(2024, data), 10m, 100);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.Equal(-5m, metrics.PriceToBookRatio);
-        Assert.Equal(-2.5m, metrics.DebtToBookRatio);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 3));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 10));
-    }
-
-    [Fact]
-    public void SignRule_ZeroBookValue_PriceToBookAndDebtToBookFail() {
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 300m, ["Goodwill"] = 300m, ["LongTermDebt"] = 500m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateSingleYear(data, 10m, 100);
-
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 3));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 10));
-    }
-
-    [Fact]
-    public void SignRule_NegativeBookValueWithoutMarketCap_PriceToBookStaysNotAvailable() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = 100m, ["Goodwill"] = 300m };
-        IReadOnlyList<ScoringCheck> checks = EvaluateSingleYear(data);
-
-        Assert.Equal(ScoringCheckResult.NotAvailable, CheckResult(checks, 3));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 10));
-    }
-
-    [Fact]
-    public void SignRule_PositiveBookValue_PriceToBookAndDebtToBookUnchanged() {
-        var data = new Dictionary<string, decimal> { ["StockholdersEquity"] = 1000m, ["LongTermDebt"] = 100m };
-        IReadOnlyList<ScoringCheck> checks = EvaluateSingleYear(data, 10m, 100);
-
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 3));
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 10));
-    }
-
-    [Fact]
-    public void SignRule_LossOverNegativeEquity_RoeChecksFail_AndAverageStillDisplayed() {
-        // NCF -50 and OE -50 over equity -100 give +50%, which must not pass.
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = -100m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = -50m,
-            ["NetIncomeLoss"] = -50m,
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(MakeSingleYearData(2024, data), null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.Equal(50m, metrics.AverageRoeCF);
-        Assert.Equal(50m, metrics.AverageRoeOE);
-        Assert.True(metrics.RoeCfHasNonPositiveEquityYear);
-        Assert.True(metrics.RoeOeHasNonPositiveEquityYear);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 15));
-    }
-
-    [Fact]
-    public void SignRule_OneNegativeEquityYearAmongProfitableYears_RoeChecksFail() {
-        // 2023: loss over negative equity reads as +50%; with 2024's +50% the average is 50%.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = -100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = -50m,
-                ["NetIncomeLoss"] = -50m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-                ["NetIncomeLoss"] = 50m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 15));
-    }
-
-    [Fact]
-    public void SignRule_ZeroAverageEquityYear_FailsChecks() {
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 0m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-                ["NetIncomeLoss"] = 50m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-                ["NetIncomeLoss"] = 50m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        // E6: average equity 2023 = 0, 2024 = 50; ROE = 100 * 100 / 50 = 200%, but the
-        // zero-average year fails both checks.
-        Assert.Equal(200m, metrics.AverageRoeCF);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 15));
-    }
-
-    [Fact]
-    public void SignRule_RoeFlagsAreSeparate_CashFlowYearOnly() {
-        // Negative-equity year with a cash change but no net income: only ROE (CF) is affected.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = -100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                // Opening -100, closing 300: average equity 100 > 0 for the OE year.
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-                ["NetIncomeLoss"] = 50m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.True(metrics.RoeCfHasNonPositiveEquityYear);
-        Assert.False(metrics.RoeOeHasNonPositiveEquityYear);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 15));
-    }
-
-    [Fact]
-    public void SignRule_PositiveEquityYears_RoeChecksUnchanged() {
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 100m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 50m,
-            ["NetIncomeLoss"] = 50m,
-        };
-        IReadOnlyList<ScoringCheck> checks = EvaluateSingleYear(data);
-
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 15));
-    }
-
     #endregion
 
     #region Latest 10-K balance-sheet fallback (E9) tests
@@ -2075,22 +1423,16 @@ public class ScoringServiceTests {
     }
 
     [Fact]
-    public void LatestTenKFallback_SparseTenQ_DebtToEquityUsesTenKDebt() {
+    public void LatestTenKFallback_SparseTenQ_SnapshotTakesTheTenKDebt() {
         var values = new List<ScoringConceptValue> {
             new("StockholdersEquity", 1000m, TenKDate, 1, 1, "usd"),
             new("LongTermDebtNoncurrent", 3000m, TenKDate, 1, 1, "usd"),
             new("StockholdersEquity", 1000m, TenQDate, 1, 2, "usd"),
         };
         ScoringService.GroupedScoringData grouped = ScoringService.GroupAndPartitionData(values);
-        var annual = new Dictionary<int, IReadOnlyDictionary<string, decimal>>();
-        foreach (KeyValuePair<int, Dictionary<string, decimal>> entry in grouped.AnnualByYear)
-            annual[entry.Key] = entry.Value;
 
-        DerivedMetrics metrics = ScoringService.ComputeDerivedMetrics(
-            annual, grouped.MostRecentSnapshot, grouped.OldestRetainedEarnings, null, null, grouped.BalanceTypes);
-
-        Assert.Equal(3m, metrics.DebtToEquityRatio);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(ScoringService.EvaluateChecks(metrics, 5), 1));
+        Assert.Equal(3000m, ScoringService.ResolveTotalDebt(grouped.MostRecentSnapshot));
+        Assert.Equal(1000m, ScoringService.ResolveEquity(grouped.MostRecentSnapshot));
     }
 
     #endregion
@@ -2207,18 +1549,20 @@ public class ScoringServiceTests {
 
     #region Financing chains: summing and short-term debt (P3) tests
 
+    // The year's NCF as the core computes it from the adapter's inputs: the cash change less the net financing
     private static decimal YearNcf(Dictionary<string, decimal> data, decimal grossCashFlow = 1000m) =>
-        ScoringService.ComputeYearNetCashFlow(data, grossCashFlow);
+        grossCashFlow - NetFinancing.Of(data);
 
     [Fact]
     public void FinancingChains_LongTermSmallerThanConvertible_BothCounted() {
-        // P3a: a parent can't be smaller than its own child, so these are separate lines.
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+        var data = new Dictionary<string, decimal> {
             ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 200m,
             ["ProceedsFromIssuanceOfLongTermDebt"] = 50m,
             ["ProceedsFromConvertibleDebt"] = 100m,
-        });
-        Assert.Equal(50m, CallComputeDerivedMetrics(rawData, null, null).AverageNetCashFlow);
+        };
+
+        // P3a: a parent can't be smaller than its own child, so these are separate lines.
+        Assert.Equal(150m, NetFinancing.Of(data));
     }
 
     [Fact]
@@ -2350,58 +1694,13 @@ public class ScoringServiceTests {
     }
 
     [Fact]
-    public void FinancingChains_StockProceedsSummed_InAdjustedRetainedEarnings() {
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> { ["RetainedEarningsAccumulatedDeficit"] = 90m },
-            [2024] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 100m,
-                ["ProceedsFromIssuanceOfCommonStock"] = 4m,
-                ["ProceedsFromStockOptionsExercised"] = 2m,
-            },
+    public void FinancingChains_StockProceedsSummed() {
+        var data = new Dictionary<string, decimal> {
+            ["ProceedsFromIssuanceOfCommonStock"] = 4m,
+            ["ProceedsFromStockOptionsExercised"] = 2m,
         };
-        // 100 + 0 dividends - 6 stock issuance (2024; 2023 is the baseline year)
-        Assert.Equal(94m, CallComputeDerivedMetrics(rawData, null, null).AdjustedRetainedEarnings);
-    }
 
-    [Fact]
-    public void AdjustedRetainedEarnings_OldestYearDividendsNotAddedBack() {
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 90m, ["PaymentsOfDividends"] = 50m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 100m, ["PaymentsOfDividends"] = 5m,
-            },
-        };
-        // Only 2024's dividends: 100 + 5
-        Assert.Equal(105m, CallComputeDerivedMetrics(rawData, null, null).AdjustedRetainedEarnings);
-    }
-
-    [Fact]
-    public void AdjustedRetainedEarnings_OneYearCompany_FlatRetainedEarningsFailsCheck13() {
-        // One year: the oldest and current RE are the same balance. Counting the year's
-        // dividends would make RE look increased on its own flows.
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["RetainedEarningsAccumulatedDeficit"] = 100m, ["PaymentsOfDividends"] = 10m,
-        });
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-
-        Assert.Equal(100m, metrics.AdjustedRetainedEarnings);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(ScoringService.EvaluateChecks(metrics, 1), 13));
-    }
-
-    [Fact]
-    public void AdjustedRetainedEarnings_HeavyIssuanceOldestYearDropped_RaisesFigure() {
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 90m, ["ProceedsFromIssuanceOfCommonStock"] = 80m,
-            },
-            [2024] = new Dictionary<string, decimal> { ["RetainedEarningsAccumulatedDeficit"] = 100m },
-        };
-        // Was 100 - 80 = 20 (fails check 13 against 90); now 100 (passes)
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-        Assert.Equal(100m, metrics.AdjustedRetainedEarnings);
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(ScoringService.EvaluateChecks(metrics, 2), 13));
+        Assert.Equal(6m, ScoringService.ResolveNetStockIssuance(data));
     }
 
     #endregion
@@ -2409,31 +1708,24 @@ public class ScoringServiceTests {
     #region CapEx fallback and unknown-capex years (E3) tests
 
     [Fact]
-    public void UnknownCapex_DaWithoutCapexTag_OwnerEarningsUnknown() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["AmortizationOfIntangibleAssets"] = 30m,
-        });
-        Assert.Null(CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
-    }
-
-    [Fact]
-    public void UnknownCapex_ProductiveAssetsFallbackTagUsed() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void CapExChain_ProductiveAssetsFallbackTagUsed() {
+        var data = new Dictionary<string, decimal> {
             ["NetIncomeLoss"] = 100m, ["AmortizationOfIntangibleAssets"] = 30m,
             ["PaymentsToAcquireProductiveAssets"] = 20m,
-        });
-        // 100 + 30 - 20
-        Assert.Equal(110m, CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
+        };
+
+        Assert.Equal(20m, ScoringService.ResolveField(data, ScoringService.CapExChain, null));
     }
 
     [Fact]
-    public void UnknownCapex_PropertyPlantAndEquipmentPreferredOverProductiveAssets() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void CapExChain_PropertyPlantAndEquipmentPreferredOverProductiveAssets() {
+        var data = new Dictionary<string, decimal> {
             ["NetIncomeLoss"] = 100m,
             ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m,
             ["PaymentsToAcquireProductiveAssets"] = 25m,
-        });
-        Assert.Equal(80m, CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
+        };
+
+        Assert.Equal(20m, ScoringService.ResolveField(data, ScoringService.CapExChain, null));
     }
 
     [Theory]
@@ -2441,55 +1733,21 @@ public class ScoringServiceTests {
     [InlineData("PaymentsToAcquireOtherProductiveAssets")]
     [InlineData("PaymentsToAcquireOtherPropertyPlantAndEquipment")]
     [InlineData("PaymentsForCapitalImprovements")]
-    public void UnknownCapex_LaterFallbackTagsUsed(string capexConcept) {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
+    public void CapExChain_LaterFallbackTagsUsed(string capexConcept) {
+        var data = new Dictionary<string, decimal> {
             ["NetIncomeLoss"] = 100m, ["DepreciationDepletionAndAmortization"] = 30m, [capexConcept] = 40m,
-        });
-        // 100 + 30 D&A - 40 capex
-        Assert.Equal(90m, CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
-    }
-
-    [Fact]
-    public void UnknownCapex_RealEstateDevelopment_IsNotCapex() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["Depreciation"] = 30m, ["PaymentsToDevelopRealEstateAssets"] = 40m,
-        });
-        Assert.Null(CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
-    }
-
-    [Fact]
-    public void UnknownCapex_NoCapexAndNoDa_CapexIsZero() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> { ["NetIncomeLoss"] = 100m });
-        Assert.Equal(100m, CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
-    }
-
-    [Fact]
-    public void UnknownCapex_YearLeavesAverage_OtherYearsKept() {
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 500m, ["Depreciation"] = 40m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["NetIncomeLoss"] = 100m, ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m,
-            },
         };
-        Assert.Equal(80m, CallComputeDerivedMetrics(rawData, null, null).AverageOwnerEarnings);
+
+        Assert.Equal(40m, ScoringService.ResolveField(data, ScoringService.CapExChain, null));
     }
 
     [Fact]
-    public void UnknownCapex_AllYearsExcluded_OwnerEarningsChecksNotAvailable() {
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 1000m,
-            ["NetIncomeLoss"] = 100m,
-            ["DepreciationDepletionAndAmortization"] = 30m,
-        });
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 10m, 100);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
+    public void CapExChain_RealEstateDevelopment_IsNotCapex() {
+        var data = new Dictionary<string, decimal> {
+            ["NetIncomeLoss"] = 100m, ["Depreciation"] = 30m, ["PaymentsToDevelopRealEstateAssets"] = 40m,
+        };
 
-        Assert.Null(metrics.AverageOwnerEarnings);
-        Assert.Null(metrics.AverageRoeOE);
-        foreach (int number in new[] { 5, 7, 9, 15 })
-            Assert.Equal(ScoringCheckResult.NotAvailable, CheckResult(checks, number));
+        Assert.Null(ScoringService.ResolveField(data, ScoringService.CapExChain, null));
     }
 
     [Theory]
@@ -2518,222 +1776,30 @@ public class ScoringServiceTests {
         Assert.Equal(0m, ScoringService.ResolveTotalDa(new Dictionary<string, decimal>()));
     }
 
-    #endregion
+    [Theory]
+    // Only the combined DDA total
+    [InlineData(20, 0, 0, 0, 0, 20)]
+    // D&A plus depletion
+    [InlineData(0, 20, 0, 0, 5, 25)]
+    // D&A already includes amortization: not counted twice
+    [InlineData(0, 20, 0, 5, 0, 20)]
+    // Depreciation, amortization and depletion summed
+    [InlineData(0, 0, 10, 5, 3, 18)]
+    public void ResolveTotalDa_TagCombinations(int dda, int da, int depreciation, int amortization, int depletion, int expected) {
+        var data = new Dictionary<string, decimal>();
+        if (dda != 0) data["DepreciationDepletionAndAmortization"] = dda;
+        if (da != 0) data["DepreciationAndAmortization"] = da;
+        if (depreciation != 0) data["Depreciation"] = depreciation;
+        if (amortization != 0) data["AmortizationOfIntangibleAssets"] = amortization;
+        if (depletion != 0) data["Depletion"] = depletion;
 
-    #region Depreciation add-back (E1) tests
-
-    private static decimal? OwnerEarningsOf(Dictionary<string, decimal> data) =>
-        CallComputeDerivedMetrics(MakeSingleYearData(2024, data), null, null).AverageOwnerEarnings;
-
-    [Fact]
-    public void DepreciationAddBack_MaintenanceCapexEqualToDepreciation_OwnerEarningsEqualsNetIncome() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["Depreciation"] = 20m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m,
-        };
-        Assert.Equal(100m, OwnerEarningsOf(data));
-    }
-
-    [Fact]
-    public void DepreciationAddBack_OnlyCombinedDdaReported() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["DepreciationDepletionAndAmortization"] = 20m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 20m,
-        };
-        Assert.Equal(100m, OwnerEarningsOf(data));
-    }
-
-    [Fact]
-    public void DepreciationAddBack_DaPlusDepletion() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["DepreciationAndAmortization"] = 20m, ["Depletion"] = 5m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 10m,
-        };
-        Assert.Equal(115m, OwnerEarningsOf(data));
-    }
-
-    [Fact]
-    public void DepreciationAddBack_DaWithAmortization_NotDoubleCounted() {
-        // DepreciationAndAmortization already includes amortization.
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["DepreciationAndAmortization"] = 20m,
-            ["AmortizationOfIntangibleAssets"] = 5m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 10m,
-        };
-        Assert.Equal(110m, OwnerEarningsOf(data));
-    }
-
-    [Fact]
-    public void DepreciationAddBack_DepreciationAmortizationAndDepletionSummed() {
-        var data = new Dictionary<string, decimal> {
-            ["NetIncomeLoss"] = 100m, ["Depreciation"] = 10m,
-            ["AmortizationOfIntangibleAssets"] = 5m, ["Depletion"] = 3m,
-            ["PaymentsToAcquirePropertyPlantAndEquipment"] = 10m,
-        };
-        Assert.Equal(108m, OwnerEarningsOf(data));
+        Assert.Equal(expected, ScoringService.ResolveTotalDa(data));
     }
 
     #endregion
 
-    #region Dividends in returns and max buy price (E2) tests
 
-    [Fact]
-    public void Dividends_EstimatedReturnCF_AddsBackDividendsPaid() {
-        // Operating cash 100, dividends 40, so the change in cash is 60: owners got 100.
-        var rawData = MakeSingleYearData(2024, new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 1000m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 60m,
-            ["PaymentsOfDividends"] = 40m,
-        });
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, 10m, 100); // market cap 1000
-        Assert.Equal(10m, metrics.EstimatedReturnCF);
-    }
 
-    [Fact]
-    public void Dividends_MaxBuyPrice_CashFlowLegAddsBackDividends() {
-        // val1 = 3000, val2 = 20 × (50 + 40) = 1800 ← min, val3 = 20 × 100 = 2000
-        decimal? result = ScoringService.ComputeMaxBuyPrice(1000m, 50m, 100m, 40m, 100);
-        Assert.Equal(18m, result);
-    }
-
-    [Fact]
-    public void Dividends_MaxBuyPrice_OwnerEarningsLegIgnoresDividends() {
-        // val1 = 3000, val2 = 20 × (200 + 40) = 4800, val3 = 20 × 60 = 1200 ← min
-        decimal? result = ScoringService.ComputeMaxBuyPrice(1000m, 200m, 60m, 40m, 100);
-        Assert.Equal(12m, result);
-    }
-
-    #endregion
-
-    #region Sum-over-sum ROE on average equity (E6) tests
-
-    [Fact]
-    public void SumRoe_OpeningEquityFromPriorYear_AveragesWithClosing() {
-        // 2023: no prior year, average = 100. 2024: (100 + 300) / 2 = 200.
-        // ROE = 100 * (10 + 60) / (100 + 200); the old mean of ratios was (10% + 20%) / 2 = 15%.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 10m,
-                ["NetIncomeLoss"] = 10m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 60m,
-                ["NetIncomeLoss"] = 60m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-
-        Assert.Equal(100m * 70m / 300m, metrics.AverageRoeCF);
-        Assert.Equal(100m * 70m / 300m, metrics.AverageRoeOE);
-        Assert.False(metrics.RoeCfHasNonPositiveEquityYear);
-        Assert.False(metrics.RoeOeHasNonPositiveEquityYear);
-    }
-
-    [Fact]
-    public void SumRoe_GapYear_UsesClosingEquityOnly() {
-        // No 2022 key: 2023's average is its closing equity. ROE = 100 * 70 / (100 + 300).
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2021] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-                ["NetIncomeLoss"] = 10m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["NetIncomeLoss"] = 60m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-
-        Assert.Equal(17.5m, metrics.AverageRoeOE);
-    }
-
-    [Fact]
-    public void SumRoe_PriorYearWithoutNumerator_StillGivesOpeningEquity() {
-        // 2023 has equity only; it does not enter the sums but opens 2024.
-        // ROE = 100 * 60 / ((100 + 300) / 2) = 30%.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["NetIncomeLoss"] = 60m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-
-        Assert.Equal(30m, metrics.AverageRoeOE);
-    }
-
-    [Fact]
-    public void SumRoe_CashFlowNumerator_AddsBackDividends() {
-        // NCF 5 + dividends 10 over equity 100 = 15%; before E6 it was 5%.
-        var data = new Dictionary<string, decimal> {
-            ["StockholdersEquity"] = 100m,
-            ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 5m,
-            ["PaymentsOfDividends"] = 10m,
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(MakeSingleYearData(2024, data), null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.Equal(15m, metrics.AverageRoeCF);
-        Assert.Equal(ScoringCheckResult.Pass, CheckResult(checks, 14));
-    }
-
-    [Fact]
-    public void SumRoe_OneNonPositiveAverageEquityYear_FailsAmongGoodYears() {
-        // Average equity: 2022 = -100, 2023 = (-100 + 300) / 2 = 100, 2024 = 300.
-        // The sum is positive (300) but 2022's average is not: both checks fail.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2022] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = -100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 10m,
-                ["NetIncomeLoss"] = 10m,
-            },
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 60m,
-                ["NetIncomeLoss"] = 60m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 60m,
-                ["NetIncomeLoss"] = 60m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-        IReadOnlyList<ScoringCheck> checks = ScoringService.EvaluateChecks(metrics, 5);
-
-        Assert.Equal(100m * 130m / 300m, metrics.AverageRoeCF);
-        Assert.True(metrics.RoeCfHasNonPositiveEquityYear);
-        Assert.True(metrics.RoeOeHasNonPositiveEquityYear);
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 14));
-        Assert.Equal(ScoringCheckResult.Fail, CheckResult(checks, 15));
-    }
-
-    [Fact]
-    public void SumRoe_OwnerEarningsNullYear_LeavesOnlyTheOeSum() {
-        // 2024 has no net income: it enters the CF sum only.
-        var rawData = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 100m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 10m,
-                ["NetIncomeLoss"] = 10m,
-            },
-            [2024] = new Dictionary<string, decimal> {
-                ["StockholdersEquity"] = 300m,
-                ["CashAndCashEquivalentsPeriodIncreaseDecrease"] = 60m,
-            },
-        };
-        DerivedMetrics metrics = CallComputeDerivedMetrics(rawData, null, null);
-
-        Assert.Equal(100m * 70m / 300m, metrics.AverageRoeCF);
-        Assert.Equal(10m, metrics.AverageRoeOE);
-    }
-
-    #endregion
 
     #region Financing total no longer in net cash flow (E5 retired, E6b)
 
@@ -2745,14 +1811,9 @@ public class ScoringServiceTests {
     };
 
     [Fact]
-    public void ComputeYearNetCashFlow_WhenAFinancingTotalIsReported_IgnoresIt() {
-        // The chains see no debt or stock: all 100 stays (E5 took the financing total out: 0)
-        Assert.Equal(100m, ScoringService.ComputeYearNetCashFlow(DepositYear(), 100m));
-    }
-
-    [Fact]
-    public void ComputeYearRoeCfNumerator_WhenAFinancingTotalIsReported_IsTheChainNcfPlusDividends() {
-        Assert.Equal(110m, ScoringService.ComputeYearRoeCfNumerator(DepositYear()));
+    public void NetFinancing_WhenAFinancingTotalIsReported_IgnoresIt() {
+        // The chains see no debt or stock: nothing is stripped (E5 stripped the whole financing total)
+        Assert.Equal(0m, NetFinancing.Of(DepositYear()));
     }
 
     #endregion

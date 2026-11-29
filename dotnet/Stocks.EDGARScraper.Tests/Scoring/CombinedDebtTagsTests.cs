@@ -10,11 +10,7 @@ namespace Stocks.EDGARScraper.Tests.Scoring;
 /// only when no other line of that kind is reported.
 /// </summary>
 public class CombinedDebtTagsTests {
-    private const decimal CashChange = 1000m;
-
-    // Net cash flow is the cash change minus net financing, so this is the net financing stripped.
-    private static decimal Stripped(Dictionary<string, decimal> data) =>
-        CashChange - ScoringService.ComputeYearNetCashFlow(data, CashChange);
+    private static decimal Stripped(Dictionary<string, decimal> data) => NetFinancing.Of(data);
 
     [Theory]
     [InlineData("RepaymentsOfLongTermDebtAndCapitalSecurities")]

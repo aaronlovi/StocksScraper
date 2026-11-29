@@ -8,11 +8,7 @@ namespace Stocks.EDGARScraper.Tests.Scoring;
 /// nested per the us-gaap calculation tree so a total and its parts count once.
 /// </summary>
 public class WiderFinancingLinesTests {
-    private const decimal CashChange = 1000m;
-
-    // Net cash flow is the cash change minus net financing, so this is the net financing stripped.
-    private static decimal Stripped(Dictionary<string, decimal> data) =>
-        CashChange - ScoringService.ComputeYearNetCashFlow(data, CashChange);
+    private static decimal Stripped(Dictionary<string, decimal> data) => NetFinancing.Of(data);
 
     [Theory]
     [InlineData("ProceedsFromIssuanceOfSecuredDebt")]
@@ -250,14 +246,9 @@ public class WiderFinancingLinesTests {
     }
 
     [Fact]
-    public void WiderStockLines_FeedAdjustedRetainedEarnings() {
-        var byYear = new Dictionary<int, IReadOnlyDictionary<string, decimal>> {
-            [2023] = new Dictionary<string, decimal> { ["RetainedEarningsAccumulatedDeficit"] = 90m },
-            [2024] = new Dictionary<string, decimal> {
-                ["RetainedEarningsAccumulatedDeficit"] = 100m,
-                ["ProceedsFromWarrantExercises"] = 6m,
-            },
-        };
-        Assert.Equal(94m, ScoringService.ComputeDerivedMetrics(byYear, byYear[2024], 90m, null, null).AdjustedRetainedEarnings);
+    public void WiderStockLines_EnterNetStockIssuance() {
+        // Warrant exercises reach the core as common issuance (and so the adjusted retained earnings)
+        var data = new Dictionary<string, decimal> { ["ProceedsFromWarrantExercises"] = 6m };
+        Assert.Equal(6m, ScoringService.ResolveNetStockIssuance(data));
     }
 }

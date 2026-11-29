@@ -8,6 +8,7 @@ using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
 using Stocks.Shared;
 using Stocks.WebApi.Middleware;
+using Scorecard = InnoAndLogic.Scoring.Rules.Common.Scorecard;
 
 namespace Stocks.WebApi.Endpoints;
 
@@ -16,7 +17,7 @@ public static class ReportEndpoints {
         _ = app.MapGet("/api/reports/scores",
             async (uint? page, uint? pageSize,
                    string? sortBy, string? sortDir,
-                   int? minScore, int? maxScore, string? exchange, string? financials,
+                   int? minScore, int? maxScore, string? exchange, string? financials, string? scorecard,
                    IDbmService dbm, CancellationToken ct) => {
 
                 uint pageNum = page ?? 1;
@@ -29,11 +30,18 @@ public static class ReportEndpoints {
                 ScoresSortBy sort = ParseSortBy(sortBy);
                 SortDirection direction = ParseSortDirection(sortDir);
 
+                Scorecard? scorecardFilter = null;
+                if (!string.IsNullOrWhiteSpace(scorecard)) {
+                    scorecardFilter = ParseScorecard(scorecard);
+                    if (!scorecardFilter.HasValue)
+                        return Results.BadRequest(new { error = "scorecard must be ordinary, bank, lender, insurer or investment" });
+                }
+
                 ScoresFilter? filter = null;
                 FinancialsFilter financialsFilter = FinancialsFilters.Parse(financials);
                 if (minScore.HasValue || maxScore.HasValue || !string.IsNullOrWhiteSpace(exchange)
-                    || financialsFilter != FinancialsFilter.All)
-                    filter = new ScoresFilter(minScore, maxScore, exchange, financialsFilter);
+                    || financialsFilter != FinancialsFilter.All || scorecardFilter.HasValue)
+                    filter = new ScoresFilter(minScore, maxScore, exchange, financialsFilter, scorecardFilter);
 
                 var pagination = new PaginationRequest(pageNum, size);
 
@@ -42,6 +50,15 @@ public static class ReportEndpoints {
 
                 return result.ToHttpResult();
             });
+    }
+
+    /// <summary>A scorecard by its exact name, ignoring case; null otherwise (no numbers or comma lists, unlike Enum.TryParse).</summary>
+    private static Scorecard? ParseScorecard(string value) {
+        foreach (Scorecard candidate in Enum.GetValues<Scorecard>()) {
+            if (string.Equals(candidate.ToString(), value, StringComparison.OrdinalIgnoreCase))
+                return candidate;
+        }
+        return null;
     }
 
     private static ScoresSortBy ParseSortBy(string? value) {

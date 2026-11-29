@@ -19,6 +19,20 @@
     <span class="score-sep">/</span>
     <span class="score-total">{{ s.computableChecks }}</span>
   </div>
+  <p class="score-flags">
+    @if (scorecardBadge()) {
+      <span class="badge-financial" title="Scored on this financial group's checks">{{ scorecardBadge() }}</span>
+    }
+    @if (s.isStale) {
+      <span class="badge-stale" title="The newest report is over 18 months old; the score is shown as computed">Stale</span>
+    }
+    @if (fxLine()) {
+      <span class="badge-fx" [title]="fxLine()">FX</span>
+    }
+  </p>
+  @if (fxLine()) {
+    <p class="score-caption">{{ fxLine() }}</p>
+  }
   <p class="score-caption">
     {{ s.yearsOfData }} year{{ s.yearsOfData === 1 ? '' : 's' }} of data
     @if (s.pricePerShare != null) {
@@ -84,6 +98,25 @@
           }
         </tbody>
       </table>
+      @if (financialRows().length > 0) {
+        <h3>Financial Figures</h3>
+        <table class="metrics-table financial-figures-table">
+          <thead>
+            <tr>
+              <th>Figure</th>
+              <th class="num">Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (f of financialRows(); track f.label) {
+              <tr>
+                <td>{{ f.label }} <span class="info-icon" [attr.data-tooltip]="f.tooltip">&#9432;</span></td>
+                <td class="num">{{ f.display }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
     </div>
   </div>
 

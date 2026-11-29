@@ -5,6 +5,7 @@ import {
   ApiService,
   FinancialsFilter,
   CompanyScoreSummary,
+  ScorecardFilter,
   PaginationResponse
 } from '../../core/services/api.service';
 import { LoadingOverlayComponent } from '../../shared/components/loading-overlay/loading-overlay.component';
@@ -18,6 +19,7 @@ import {
   rowHighlightClass as rowHighlightClassFn
 } from '../../shared/format.utils';
 import { SortState } from '../../shared/sort.utils';
+import { fxNote } from '../../shared/fx.utils';
 
 @Component({
   selector: 'app-scores-report',
@@ -25,7 +27,7 @@ import { SortState } from '../../shared/sort.utils';
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, PaginationComponent, CsvExportButtonComponent],
   templateUrl: './scores-report.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['../../shared/styles/report-table.css']
+  styleUrls: ['../../shared/styles/report-table.css', '../../shared/styles/score-badges.css']
 })
 export class ScoresReportComponent implements OnInit {
   page = signal(1);
@@ -34,6 +36,7 @@ export class ScoresReportComponent implements OnInit {
   minScore: number | null = null;
   exchange: string | null = null;
   financials: FinancialsFilter = null;
+  scorecard: ScorecardFilter = null;
 
   items = signal<CompanyScoreSummary[]>([]);
   pagination = signal<PaginationResponse | null>(null);
@@ -46,6 +49,9 @@ export class ScoresReportComponent implements OnInit {
   readonly fmtPrice = (val: number | null | undefined) => fmtPriceFn(val, '');
   readonly scoreBadgeClass = scoreBadgeClassFn;
   readonly rowHighlightClass = (score: number, computableChecks: number) => rowHighlightClassFn(score, computableChecks, 15);
+
+  /** The FX marker's tooltip: the rate used, or that none was found. */
+  readonly fxTitle = (row: CompanyScoreSummary): string => (row.shared ? fxNote(row.shared) : null) ?? '';
 
   constructor(private api: ApiService) {}
 
@@ -80,7 +86,8 @@ export class ScoresReportComponent implements OnInit {
       sortDir: this.sort.sortDir,
       minScore: this.minScore,
       exchange: this.exchange,
-      financials: this.financials
+      financials: this.financials,
+      scorecard: this.scorecard
     }).subscribe({
       next: data => {
         this.items.set(data.items);

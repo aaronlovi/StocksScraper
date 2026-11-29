@@ -25,7 +25,7 @@ import { SortState } from '../../shared/sort.utils';
   imports: [RouterLink, FormsModule, LoadingOverlayComponent, PaginationComponent, CsvExportButtonComponent],
   templateUrl: './moat-scores-report.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['../../shared/styles/report-table.css']
+  styleUrls: ['../../shared/styles/report-table.css', '../../shared/styles/score-badges.css']
 })
 export class MoatScoresReportComponent implements OnInit {
   page = signal(1);

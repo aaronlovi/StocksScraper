@@ -30,6 +30,17 @@
     </select>
   </label>
   <label>
+    Scorecard
+    <select [(ngModel)]="scorecard" (ngModelChange)="onFilterChange()">
+      <option [ngValue]="null">All</option>
+      <option value="ordinary">Ordinary</option>
+      <option value="bank">Bank</option>
+      <option value="lender">Lender</option>
+      <option value="insurer">Insurer</option>
+      <option value="investment">Investment</option>
+    </select>
+  </label>
+  <label>
     Page Size
     <select [(ngModel)]="pageSize" (ngModelChange)="onFilterChange()">
       <option [ngValue]="25">25</option>
@@ -91,8 +102,18 @@
           </td>
           <td>
             <a [routerLink]="['/company', row.cik, 'scoring']" target="_blank">{{ row.companyName ?? ('CIK ' + row.cik) }}</a>
-            @if (row.isFinancial) {
+            @if (row.scorecardName) {
+              @if (row.scorecardName !== 'Ordinary') {
+                <span class="badge-financial" [title]="row.scorecardName + ' scorecard; SIC ' + row.sicCode + ' ' + (row.sicDescription ?? '')">{{ row.scorecardName }}</span>
+              }
+            } @else if (row.isFinancial) {
               <span class="badge-financial" [title]="'SIC ' + row.sicCode + ' ' + (row.sicDescription ?? '')">Financial</span>
+            }
+            @if (row.shared?.isStale) {
+              <span class="badge-stale" title="The newest report is over 18 months old">Stale</span>
+            }
+            @if (fxTitle(row)) {
+              <span class="badge-fx" [title]="fxTitle(row)">FX</span>
             }
           </td>
           <td>{{ row.ticker ?? '' }}</td>

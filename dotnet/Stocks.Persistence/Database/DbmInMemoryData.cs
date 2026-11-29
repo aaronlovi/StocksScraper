@@ -801,6 +801,8 @@ public sealed class DbmInMemoryData {
                 if (filter is not null) {
                     if (!filter.Financials.Matches(s.SicCode))
                         continue;
+                    if (filter.Scorecard.HasValue && s.Scorecard != filter.Scorecard)
+                        continue;
                     if (filter.MinScore.HasValue && s.OverallScore < filter.MinScore.Value)
                         continue;
                     if (filter.MaxScore.HasValue && s.OverallScore > filter.MaxScore.Value)

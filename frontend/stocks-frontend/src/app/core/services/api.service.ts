@@ -124,10 +124,13 @@ export interface CompanyScoreSummary {
   maxBuyPrice: number | null;
   percentageUpside: number | null;
   computedAt: string;
-  /** SEC SIC code and description; isFinancial = SIC 6000-6499 (set by the API). */
+  /** SEC SIC code and description; isFinancial = a SIC in the financial group map (set by the API). */
   sicCode?: number | null;
   sicDescription?: string | null;
   isFinancial?: boolean;
+  /** The scorecard the stored checks come from; null on a row from before the core. */
+  scorecardName?: ScorecardName | null;
+  shared?: SharedScoreFieldsResponse | null;
 }
 
 export type FinancialsFilter = 'only' | 'exclude' | null;
@@ -140,6 +143,7 @@ export interface ScoresReportParams {
   minScore: number | null;
   exchange: string | null;
   financials?: FinancialsFilter;
+  scorecard?: ScorecardFilter;
 }
 
 export interface ArRevenueRow {
@@ -149,6 +153,52 @@ export interface ArRevenueRow {
   ratio: number | null;
   arConceptUsed: string | null;
   revenueConceptUsed: string | null;
+}
+
+/** The scorecard a value score's checks come from (the shared core's names). */
+export type ScorecardName = 'Ordinary' | 'Bank' | 'Lender' | 'Insurer' | 'Investment';
+
+/** The scores list's scorecard filter values (the API matches them without case). */
+export type ScorecardFilter = 'ordinary' | 'bank' | 'lender' | 'insurer' | 'investment' | null;
+
+/** One of the core's ROE results (the fields the page reads). */
+export interface RoeResultResponse {
+  value: number | null;
+  signFail: boolean;
+  enteringYears: number;
+}
+
+/** The core's financial scorecard figures, in the page's display currency; null on the ordinary scorecard. */
+export interface FinancialFiguresResponse {
+  averageNetIncome: number | null;
+  averageEconomicEarnings: number | null;
+  averageCommonDividends: number | null;
+  latestNetIncome: number | null;
+  lowerEarnings: number | null;
+  roeNetIncome: RoeResultResponse;
+  roeEconomic: RoeResultResponse;
+  bookMultiple: number | null;
+  payout: number | null;
+  quality: number | null;
+  qualityYears: number;
+  qualityDenominatorNonPositive: boolean;
+  growth: number | null;
+  growthYears: number;
+  consistencyYears: number;
+  consistencyPassingYears: number;
+  equityToAssetsPct: number | null;
+  netAssetsNonPositive: boolean;
+  tangibleCommonEquity: number | null;
+}
+
+/** A stored score row's shared core fields (V025); absent or null on rows from before the core. */
+export interface SharedScoreFieldsResponse {
+  isStale: boolean;
+  fxMissing: boolean;
+  reportingCurrency: string;
+  fxRate: number | null;
+  fxRateDate: string | null;
+  fxRateSource: string | null;
 }
 
 export interface ScoringResponse {
@@ -163,6 +213,15 @@ export interface ScoringResponse {
   sharesOutstanding: number | null;
   maxBuyPrice: number | null;
   percentageUpside: number | null;
+  scorecardName: ScorecardName;
+  isStale: boolean;
+  fxMissing: boolean;
+  reportingCurrency: string;
+  displayCurrency: string;
+  fxRate: number | null;
+  fxRateDate: string | null;
+  fxRateSource: string | null;
+  financialFigures: FinancialFiguresResponse | null;
 }
 
 export interface MoatDerivedMetricsResponse {
@@ -228,7 +287,7 @@ export interface CompanyMoatScoreSummary {
   priceDate: string | null;
   sharesOutstanding: number | null;
   computedAt: string;
-  /** SEC SIC code and description; isFinancial = SIC 6000-6499 (set by the API). */
+  /** SEC SIC code and description; isFinancial = a SIC in the financial group map (set by the API). */
   sicCode?: number | null;
   sicDescription?: string | null;
   isFinancial?: boolean;
@@ -404,6 +463,7 @@ export class ApiService {
     if (params.minScore != null) parts.push(`minScore=${params.minScore}`);
     if (params.exchange != null) parts.push(`exchange=${encodeURIComponent(params.exchange)}`);
     if (params.financials != null) parts.push(`financials=${params.financials}`);
+    if (params.scorecard != null) parts.push(`scorecard=${params.scorecard}`);
     return this.http.get<PaginatedResponse<CompanyScoreSummary>>(
       `/api/reports/scores?${parts.join('&')}`
     );

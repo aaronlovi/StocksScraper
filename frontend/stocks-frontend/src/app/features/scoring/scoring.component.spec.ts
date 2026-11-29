@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute } from '@angular/router';
 import { ScoringComponent } from './scoring.component';
-import { ScoringResponse } from '../../core/services/api.service';
+import { FinancialFiguresResponse, ScoringResponse } from '../../core/services/api.service';
 
 const mockActivatedRoute = {
   snapshot: {
@@ -52,6 +52,27 @@ function makeScoringResponse(): ScoringResponse {
     sharesOutstanding: 15000000000,
     maxBuyPrice: 12.50,
     percentageUpside: -92.82,
+    scorecardName: 'Ordinary',
+    isStale: false,
+    fxMissing: false,
+    reportingCurrency: 'USD',
+    displayCurrency: 'USD',
+    fxRate: null,
+    fxRateDate: null,
+    fxRateSource: null,
+    financialFigures: null,
+  };
+}
+
+function makeFinancialFigures(): FinancialFiguresResponse {
+  return {
+    averageNetIncome: 800_000_000, averageEconomicEarnings: 700_000_000, averageCommonDividends: 300_000_000,
+    latestNetIncome: 900_000_000, lowerEarnings: 700_000_000,
+    roeNetIncome: { value: 11.2, signFail: false, enteringYears: 5 },
+    roeEconomic: { value: 9.8, signFail: false, enteringYears: 5 },
+    bookMultiple: 1.6, payout: 0.43, quality: 0.88, qualityYears: 5, qualityDenominatorNonPositive: false,
+    growth: 0.071, growthYears: 5, consistencyYears: 5, consistencyPassingYears: 4,
+    equityToAssetsPct: 9.4, netAssetsNonPositive: false, tangibleCommonEquity: 6_000_000_000,
   };
 }
 
@@ -220,14 +241,14 @@ describe('ScoringComponent', () => {
       expect(fixture.componentInstance.checkTooltips()).toEqual({});
     });
 
-    it('should return tooltips for all 15 checks', () => {
+    it('should return tooltips for all 16 checks', () => {
       const fixture = TestBed.createComponent(ScoringComponent);
       fixture.detectChanges();
       flushRequests();
       fixture.detectChanges();
 
       const tooltips = fixture.componentInstance.checkTooltips();
-      for (let i = 1; i <= 15; i++) {
+      for (let i = 1; i <= 16; i++) {
         expect(tooltips[i]).toBeTruthy();
         expect(tooltips[i].length).toBeGreaterThan(0);
       }
@@ -374,6 +395,88 @@ describe('ScoringComponent', () => {
 
       const tableRows = fixture.nativeElement.querySelectorAll('.raw-table tbody tr');
       expect(tableRows.length).toBe(1);
+    });
+  });
+
+  describe('scorecard, stale and FX flags (E11b)', () => {
+    function render(data: ScoringResponse) {
+      const fixture = TestBed.createComponent(ScoringComponent);
+      fixture.detectChanges();
+      flushRequests(data);
+      fixture.detectChanges();
+      return fixture;
+    }
+
+    it('should show a scorecard badge for a financial scorecard only', () => {
+      const ordinary = render(makeScoringResponse());
+      expect(ordinary.nativeElement.querySelector('.score-flags .badge-financial')).toBeNull();
+    });
+
+    it('should name the financial scorecard in its badge', () => {
+      const data = makeScoringResponse();
+      data.scorecardName = 'Bank';
+      data.financialFigures = makeFinancialFigures();
+      const fixture = render(data);
+
+      const badge = fixture.nativeElement.querySelector('.score-flags .badge-financial');
+      expect(badge.textContent).toContain('Bank scorecard');
+    });
+
+    it('should flag a stale score without hiding it', () => {
+      const data = makeScoringResponse();
+      data.isStale = true;
+      const fixture = render(data);
+
+      expect(fixture.nativeElement.querySelector('.score-flags .badge-stale')).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('.score-value').textContent).toContain('8');
+    });
+
+    it('should say which rate converted the figures', () => {
+      const data = makeScoringResponse();
+      data.reportingCurrency = 'CAD';
+      data.fxRate = 0.724;
+      data.fxRateDate = '2026-10-30';
+      data.fxRateSource = 'boc';
+      const fixture = render(data);
+
+      expect(fixture.componentInstance.fxLine()).toBe('Figures converted from CAD to USD at 0.7240 (2026-10-30, boc).');
+      expect(fixture.nativeElement.querySelector('.score-flags .badge-fx')).toBeTruthy();
+    });
+
+    it('should explain a missing rate', () => {
+      const data = makeScoringResponse();
+      data.reportingCurrency = 'EUR';
+      data.displayCurrency = 'EUR';
+      data.fxMissing = true;
+      const fixture = render(data);
+
+      expect(fixture.componentInstance.fxLine()).toContain('No rate from EUR to USD');
+      expect(fixture.componentInstance.fxLine()).toContain('amounts are in EUR');
+    });
+
+    it('should have no FX line for a USD filer', () => {
+      const fixture = render(makeScoringResponse());
+
+      expect(fixture.componentInstance.fxLine()).toBeNull();
+      expect(fixture.nativeElement.querySelector('.score-flags .badge-fx')).toBeNull();
+    });
+
+    it('should show the financial figures panel only with financial figures', () => {
+      const ordinary = render(makeScoringResponse());
+      expect(ordinary.componentInstance.financialRows()).toEqual([]);
+      expect(ordinary.nativeElement.querySelector('.financial-figures-table')).toBeNull();
+    });
+
+    it('should list the financial figures for a financial scorecard', () => {
+      const data = makeScoringResponse();
+      data.scorecardName = 'Insurer';
+      data.financialFigures = makeFinancialFigures();
+      const fixture = render(data);
+
+      const rows = fixture.componentInstance.financialRows();
+      expect(rows.length).toBeGreaterThan(10);
+      expect(rows.find(r => r.label === 'Payout')!.display).toBe('0.43');
+      expect(fixture.nativeElement.querySelectorAll('.financial-figures-table tbody tr').length).toBe(rows.length);
     });
   });
 });

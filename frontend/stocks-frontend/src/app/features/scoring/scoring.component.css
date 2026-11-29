@@ -12,6 +12,12 @@
 .score-value { font-size: 36px; font-weight: 700; }
 .score-sep { font-size: 24px; font-weight: 400; opacity: 0.5; }
 .score-total { font-size: 24px; font-weight: 400; }
+.score-flags {
+  margin: 4px 0 0;
+}
+.score-flags:empty {
+  display: none;
+}
 .score-caption {
   font-size: 13px;
   color: #64748b;

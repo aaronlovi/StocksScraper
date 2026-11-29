@@ -9,6 +9,8 @@ import {
   ScoringResponse,
 } from '../../core/services/api.service';
 import { computeSparkline, SparklineData } from '../../shared/sparkline.utils';
+import { checkTooltips } from './scorecard-tooltips';
+import { fxNote } from '../../shared/fx.utils';
 import { SparklineChartComponent } from '../../shared/components/sparkline-chart/sparkline-chart.component';
 import { fmtCurrency, fmtPct, fmtRatio, fmtPrice, formatAbbrev } from '../../shared/format.utils';
 import { BreadcrumbComponent, BreadcrumbSegment } from '../../shared/components/breadcrumb/breadcrumb.component';
@@ -20,7 +22,7 @@ import { CompanyHeaderComponent, CompanyHeaderLink } from '../../shared/componen
   imports: [DecimalPipe, SparklineChartComponent, BreadcrumbComponent, CompanyHeaderComponent],
   templateUrl: './scoring.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['./scoring.component.css', '../../shared/styles/info-tooltip.css']
+  styleUrls: ['./scoring.component.css', '../../shared/styles/info-tooltip.css', '../../shared/styles/score-badges.css']
 })
 export class ScoringComponent implements OnInit {
   cik = '';
@@ -107,28 +109,42 @@ export class ScoringComponent implements OnInit {
 
   checkTooltips = computed<Record<number, string>>(() => {
     const s = this.scoring();
-    if (!s) return {} as Record<number, string>;
-    const m = s.metrics;
-    const n = s.yearsOfData;
-    const diff = (m.adjustedRetainedEarnings != null && m.oldestRetainedEarnings != null)
-      ? fmtCurrency(m.adjustedRetainedEarnings - m.oldestRetainedEarnings) : 'N/A';
-    return {
-      1: 'Debt / Equity = ' + fmtRatio(m.debtToEquityRatio) + ' (fails when equity ≤ 0)',
-      2: 'Equity − Goodwill − Intangibles = ' + fmtCurrency(m.bookValue),
-      3: 'Market Cap / Book Value = ' + fmtCurrency(m.marketCap) + ' / ' + fmtCurrency(m.bookValue) + ' (fails when book value ≤ 0)',
-      4: 'Avg annual: Gross CF − Net Debt − Net Stock Issuance; financials: Gross CF − Financing Total − Dividends (' + n + ' yrs) = ' + fmtCurrency(m.averageNetCashFlow),
-      5: 'Avg annual: Net Income + D&A + Deferred Tax + Non-Cash − CapEx + WC Change (' + n + ' yrs; years with D&A but no capex tag excluded) = ' + fmtCurrency(m.averageOwnerEarnings),
-      6: '(Avg NCF + Dividends) / Market Cap = (' + fmtCurrency(m.averageNetCashFlow) + ' + ' + fmtCurrency(m.currentDividendsPaid) + ') / ' + fmtCurrency(m.marketCap),
-      7: 'Avg OE / Market Cap = ' + fmtCurrency(m.averageOwnerEarnings) + ' / ' + fmtCurrency(m.marketCap),
-      8: 'Same as #6 — checks return isn\'t unrealistically high',
-      9: 'Same as #7 — checks return isn\'t unrealistically high',
-      10: 'Debt / Book Value = ' + fmtRatio(m.debtToBookRatio) + ' (fails when book value ≤ 0)',
-      11: 'Adjusted RE = RE + Dividends − Stock − Preferred Issuance = ' + fmtCurrency(m.adjustedRetainedEarnings),
-      12: n + ' years of annual financial data available',
-      13: 'Adjusted RE − Oldest RE = ' + fmtCurrency(m.adjustedRetainedEarnings) + ' − ' + fmtCurrency(m.oldestRetainedEarnings) + ' = ' + diff,
-      14: 'Σ (Net Cash Flow + Dividends) / Σ Avg Equity (' + n + ' yrs; fails if the sum or any year\'s avg equity ≤ 0) = ' + fmtPct(m.averageRoeCF),
-      15: 'Σ Owner Earnings / Σ Avg Equity (' + n + ' yrs; fails if the sum or any year\'s avg equity ≤ 0) = ' + fmtPct(m.averageRoeOE),
-    };
+    return s ? checkTooltips(s) : {};
+  });
+
+  /** The financial scorecard's name for its badge; null on the ordinary scorecard. */
+  scorecardBadge = computed<string | null>(() => {
+    const s = this.scoring();
+    if (!s || s.scorecardName === 'Ordinary') return null;
+    return s.scorecardName + ' scorecard';
+  });
+
+  /** How the figures reached the price currency: the rate used, or why there is none; null for a USD filer. */
+  fxLine = computed<string | null>(() => {
+    const s = this.scoring();
+    return s ? fxNote(s) : null;
+  });
+
+  /** The financial scorecard's figures (LLD 6.7); empty on the ordinary scorecard. */
+  financialRows = computed<{ label: string; display: string; tooltip: string }[]>(() => {
+    const f = this.scoring()?.financialFigures;
+    if (!f) return [];
+    return [
+      { label: 'Avg Net Income to Common', display: fmtCurrency(f.averageNetIncome), tooltip: 'Mean net income to common, less sale gains' },
+      { label: 'Avg Economic Earnings', display: fmtCurrency(f.averageEconomicEarnings), tooltip: 'Mean equity growth + common dividends − net issuance, less sale gains' },
+      { label: 'Avg Common Dividends', display: fmtCurrency(f.averageCommonDividends), tooltip: 'Mean common dividends paid' },
+      { label: 'Latest Net Income', display: fmtCurrency(f.latestNetIncome), tooltip: 'Banks and lenders: the newest year\'s net income, when it counts' },
+      { label: 'Lower Earnings', display: fmtCurrency(f.lowerEarnings), tooltip: 'The lower of the two averages (banks and lenders: also the latest net income)' },
+      { label: 'ROE on Net Income', display: fmtPct(f.roeNetIncome.value), tooltip: 'Σ net income / Σ average common equity over ' + f.roeNetIncome.enteringYears + ' yrs' },
+      { label: 'ROE on Economic Earnings', display: fmtPct(f.roeEconomic.value), tooltip: 'Σ economic earnings / Σ average common equity over ' + f.roeEconomic.enteringYears + ' yrs' },
+      { label: 'Book Multiple', display: fmtRatio(f.bookMultiple), tooltip: 'The price-to-tangible-equity multiple F-3 allows, 0 to 3, from the two ROEs' },
+      { label: 'Payout', display: fmtRatio(f.payout), tooltip: 'Avg common dividends / lower earnings' },
+      { label: 'Quality', display: fmtRatio(f.quality), tooltip: 'Σ economic earnings / Σ net income over ' + f.qualityYears + ' yrs' },
+      { label: 'Growth', display: fmtPct(f.growth != null ? f.growth * 100 : null), tooltip: 'Yearly growth of the economic-earnings index over ' + f.growthYears + ' yrs' },
+      { label: 'Consistency', display: f.consistencyPassingYears + ' of ' + f.consistencyYears, tooltip: 'Newest years (up to 5) whose return passes' },
+      { label: 'Equity / Assets', display: fmtPct(f.equityToAssetsPct), tooltip: 'Equity / (total assets − separate account assets)' },
+      { label: 'Tangible Common Equity', display: fmtCurrency(f.tangibleCommonEquity), tooltip: 'Equity − preferred − goodwill − intangibles' },
+    ];
   });
 
   metricRows = computed<{ label: string; display: string; tooltip: string }[]>(() => {
@@ -145,14 +161,16 @@ export class ScoringComponent implements OnInit {
       { label: 'Debt / Book', display: fmtRatio(m.debtToBookRatio), tooltip: 'Total Debt / Book Value' },
       { label: 'Adjusted Retained Earnings', display: fmtCurrency(m.adjustedRetainedEarnings), tooltip: 'RE + Total Dividends − Stock Issuance − Preferred Issuance' },
       { label: 'Oldest Retained Earnings', display: fmtCurrency(m.oldestRetainedEarnings), tooltip: 'Retained Earnings from oldest year in dataset' },
-      { label: 'Avg Net Cash Flow', display: fmtCurrency(m.averageNetCashFlow), tooltip: 'Avg annual: Change in Cash − Net Debt (incl. short-term) − Net Stock − Net Preferred Issuance; financials (SIC 6000–6499): Change in Cash − Financing Total − Dividends (' + n + ' yrs)' },
+      { label: 'Avg Net Cash Flow', display: fmtCurrency(m.averageNetCashFlow), tooltip: 'Avg annual: Change in Cash − Net Debt (incl. short-term) − Net Stock − Net Preferred Issuance (' + n + ' yrs)' },
       { label: 'Avg Owner Earnings', display: fmtCurrency(m.averageOwnerEarnings), tooltip: 'Avg annual: Net Income + D&A + Deferred Tax + Non-Cash − CapEx + WC Change (' + n + ' yrs)' },
       { label: 'Avg ROE (CF)', display: fmtPct(m.averageRoeCF), tooltip: 'Σ (Net Cash Flow + Dividends) / Σ Avg Equity (' + n + ' yrs; avg equity = (opening + closing) / 2)' },
       { label: 'Avg ROE (OE)', display: fmtPct(m.averageRoeOE), tooltip: 'Σ Owner Earnings / Σ Avg Equity (' + n + ' yrs; avg equity = (opening + closing) / 2)' },
       { label: 'Est. Return (CF)', display: fmtPct(m.estimatedReturnCF), tooltip: '(Avg NCF + Dividends) / Market Cap (NCF is after dividends paid)' },
-      { label: 'Est. Return (OE)', display: fmtPct(m.estimatedReturnOE), tooltip: 'Avg OE / Market Cap (OE is before dividends)' },
+      { label: 'Est. Return (OE)', display: fmtPct(m.estimatedReturnOE), tooltip: 'Lower of avg and latest OE / Market Cap (OE is before dividends)' },
       { label: 'Current Dividends Paid', display: fmtCurrency(m.currentDividendsPaid), tooltip: 'Dividends from most recent fiscal year' },
-      { label: 'Max Buy Price', display: fmtPrice(s.maxBuyPrice), tooltip: 'min(3 × Book, 20 × (NCF + Div), 20 × OE) / Shares' },
+      { label: 'Max Buy Price', display: fmtPrice(s.maxBuyPrice), tooltip: s.scorecardName === 'Ordinary'
+          ? 'min(3 × Book, 12.5 × (Avg NCF + Avg Dividends), 12.5 × lower of avg and latest OE) / Shares'
+          : 'min(Book Multiple × Tangible Common Equity, 12.5 × Lower Earnings) / Shares' },
       { label: '% Upside', display: fmtPct(s.percentageUpside), tooltip: '(Max Buy Price − Current Price) / Current Price' },
     ];
   });

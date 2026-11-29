@@ -30,10 +30,10 @@ public class ReportFinancialsEndpointsTests : IClassFixture<WebApplicationFactor
         _ = await dbm.BulkInsertCompanyScores([
             new CompanyScoreSummary(1, "320193", "Apple", "AAPL", "NASDAQ", 12, 15, 5,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, now),
+                null, null, null, null, null, null, now, "OPPPPPPPPPPPPFFFF"),
             new CompanyScoreSummary(2, "70858", "Bank of America", "BAC", "NYSE", 13, 15, 5,
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, now),
+                null, null, null, null, null, null, now, "BPPPPPPPPPPPPPFFF"),
         ], ct);
         _ = await dbm.BulkInsertCompanyMoatScores([
             new CompanyMoatScoreSummary(1, "320193", "Apple", "AAPL", "NASDAQ", 11, 13, 5,
@@ -89,5 +89,25 @@ public class ReportFinancialsEndpointsTests : IClassFixture<WebApplicationFactor
         List<JsonElement> items = await GetItems("/api/reports/scores?financials=bogus");
 
         Assert.Equal(2, items.Count);
+    }
+
+    [Theory]
+    [InlineData("bank", "BAC")]
+    [InlineData("Ordinary", "AAPL")]
+    public async Task GetScores_WhenFilteredByScorecard_ReturnsOnlyThatScorecardsRows(string scorecard, string ticker) {
+        List<JsonElement> items = await GetItems($"/api/reports/scores?scorecard={scorecard}");
+
+        JsonElement row = Assert.Single(items);
+        Assert.Equal(ticker, row.GetProperty("ticker").GetString());
+    }
+
+    [Theory]
+    [InlineData("pension")]
+    [InlineData("1")]
+    [InlineData("bank,lender")]
+    public async Task GetScores_WhenTheScorecardIsUnknown_IsABadRequest(string scorecard) {
+        HttpResponseMessage response = await _client.GetAsync($"/api/reports/scores?scorecard={scorecard}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 }

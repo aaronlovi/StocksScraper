@@ -65,4 +65,42 @@ public class ScoreDtoTests {
 
         Assert.Contains("\"scorecardName\":\"Bank\"", json);
     }
+
+    [Fact]
+    public void ListSql_WhenFilteredByScorecard_ComparesTheStoredLetter() {
+        var filter = new ScoresFilter(null, null, null, Scorecard: Scorecard.Bank);
+
+        string sql = GetCompanyScoresStmt.BuildSql(ScoresSortBy.OverallScore, SortDirection.Descending, filter);
+
+        Assert.Contains("left(s.check_results, 1) = @scorecard_letter", sql);
+    }
+
+    [Theory]
+    [InlineData(Scorecard.Ordinary)]
+    [InlineData(Scorecard.Bank)]
+    [InlineData(Scorecard.Lender)]
+    [InlineData(Scorecard.Insurer)]
+    [InlineData(Scorecard.Investment)]
+    public void ScorecardLetter_WhenGivenAScorecard_IsTheCoresEncodingLetter(Scorecard scorecard) {
+        var outcomes = new InnoAndLogic.Scoring.Rules.Common.CheckOutcome[16];
+        string encoded = InnoAndLogic.Scoring.Rules.Evaluation.ScoreEncoding.Encode(scorecard, outcomes);
+
+        Assert.Equal(encoded[..1], ScorecardFilterSql.Letter(scorecard));
+    }
+
+    [Fact]
+    public async Task InMemoryList_WhenFilteredByScorecard_KeepsOnlyThatScorecard() {
+        var dbm = new DbmInMemoryService();
+        _ = await dbm.BulkInsertCompanyScores([
+            MakeRow("BPPPPPPPPPPPPPPPP"),
+            MakeRow("OPPPPPPPPPPPPPPPP") with { CompanyId = 2 },
+            MakeRow("PPPPPPPPPPPPPPP") with { CompanyId = 3 },
+        ], CancellationToken.None);
+
+        Result<PagedResults<CompanyScoreSummary>> listed = await dbm.GetCompanyScores(new PaginationRequest(1, 10),
+            ScoresSortBy.OverallScore, SortDirection.Descending, new ScoresFilter(null, null, null, Scorecard: Scorecard.Bank),
+            CancellationToken.None);
+
+        Assert.Equal(1UL, Assert.Single(listed.Value!.Items).CompanyId);
+    }
 }

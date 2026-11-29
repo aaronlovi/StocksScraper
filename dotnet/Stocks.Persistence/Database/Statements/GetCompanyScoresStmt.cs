@@ -96,6 +96,8 @@ internal sealed class GetCompanyScoresStmt : QueryDbStmtBase {
             string? financials = FinancialsFilterSql.Predicate(filter.Financials);
             if (financials is not null)
                 whereClauses.Add(financials);
+            if (filter.Scorecard.HasValue)
+                whereClauses.Add(ScorecardFilterSql.Predicate);
         }
 
         string whereClause = whereClauses.Count > 0
@@ -182,6 +184,8 @@ LIMIT @limit OFFSET @offset";
             if (!string.IsNullOrWhiteSpace(_filter.Exchange))
                 parameters.Add(new NpgsqlParameter<string>("exchange", _filter.Exchange));
             FinancialsFilterSql.AddParameters(parameters, _filter.Financials);
+            if (_filter.Scorecard.HasValue)
+                ScorecardFilterSql.AddParameter(parameters, _filter.Scorecard.Value);
         }
 
         return parameters;

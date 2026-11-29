@@ -91,4 +91,60 @@ describe('ScoresReportComponent', () => {
     const options = Array.from(label!.querySelectorAll('option')).map(o => o.textContent?.trim());
     expect(options).toEqual(['All', 'Only financials', 'Exclude financials']);
   });
+
+  it('should badge a scored row by its scorecard, falling back to the SIC on a legacy row', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    fixture.detectChanges();
+    const response = makeResponse();
+    response.items.push({ ...makeRow(3, 'TRV', 6331, 'Fire, Marine & Casualty Insurance', true), scorecardName: 'Insurer' });
+    response.items.push({ ...makeRow(4, 'MSFT', 7372, 'Prepackaged Software', false), scorecardName: 'Ordinary' });
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?')).flush(response);
+    fixture.detectChanges();
+
+    const badges: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('.badge-financial'));
+    const texts = badges.map(b => b.textContent?.trim());
+    expect(texts).toEqual(['Financial', 'Insurer']);
+  });
+
+  it('should mark stale and FX rows without filtering them', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    fixture.detectChanges();
+    const response = makeResponse();
+    response.items[1] = {
+      ...response.items[1],
+      shared: { isStale: true, fxMissing: true, reportingCurrency: 'EUR', fxRate: null, fxRateDate: null, fxRateSource: null },
+    };
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?')).flush(response);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelectorAll('tbody tr').length).toBe(2);
+    const stale: HTMLElement = fixture.nativeElement.querySelector('.badge-stale');
+    const fx: HTMLElement = fixture.nativeElement.querySelector('.badge-fx');
+    expect(stale.closest('tr')?.textContent).toContain('AAPL');
+    expect(fx.getAttribute('title')).toContain('EUR');
+  });
+
+  it('should send the scorecard filter and go back to page 1', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?')).flush(makeResponse());
+
+    const component = fixture.componentInstance;
+    component.page.set(2);
+    component.scorecard = 'bank';
+    component.onFilterChange();
+
+    const req = httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?'));
+    expect(req.request.url).toContain('scorecard=bank');
+    expect(req.request.url).toContain('page=1');
+    req.flush(makeResponse());
+  });
+
+  it('should not send the scorecard param by default', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    fixture.detectChanges();
+    const req = httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?'));
+    expect(req.request.url).not.toContain('scorecard=');
+    req.flush(makeResponse());
+  });
 });

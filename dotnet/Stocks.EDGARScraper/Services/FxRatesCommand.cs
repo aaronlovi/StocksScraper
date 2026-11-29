@@ -98,7 +98,7 @@ public static class FxRatesCommand {
     /// <summary>Refreshes the rates and logs the report, one line per currency. Returns <see cref="ExitSuccess"/> or <see cref="ExitFailure"/>.</summary>
     public static async Task<int> Run(FxRateRefresher refresher, FxRatesCommandArgs args, ILogger logger, CancellationToken ct) {
         logger.LogInformation("Refreshing FX rates {Start} to {End} for {Currencies}{DryRun}",
-            args.Start, args.End, string.Join(",", args.Currencies), args.DryRun ? " (dry run, nothing stored)" : "");
+            Iso(args.Start), Iso(args.End), string.Join(",", args.Currencies), args.DryRun ? " (dry run, nothing stored)" : "");
 
         CoreRefreshResult refreshed = await refresher.Refresh(args.Currencies, args.Start, args.End, args.DryRun, ct);
         FxRefreshReport? report = refreshed.Value;

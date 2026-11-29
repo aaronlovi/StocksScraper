@@ -18,6 +18,8 @@
         <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="9.0.4" />
         <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="9.0.4" />
         <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="9.0.2" />
+        <PackageReference Include="InnoAndLogic.Scoring.Rules" Version="1.0.0" />
+        <PackageReference Include="InnoAndLogic.Scoring.Data" Version="1.0.0" />
     </ItemGroup>
 
     <ItemGroup>

@@ -47,6 +47,16 @@ public class FactUnitPreferenceTests {
         return Assert.Single(values).Value;
     }
 
+    private string SingleUnit() {
+        IReadOnlyCollection<ScoringConceptValue> values = _dbm.GetInMemoryData().GetScoringDataPoints(1, Concepts);
+        return Assert.Single(values).Unit;
+    }
+
+    private string BatchUnit() {
+        IReadOnlyCollection<BatchScoringConceptValue> values = _dbm.GetInMemoryData().GetAllScoringDataPoints(Concepts);
+        return Assert.Single(values).Unit;
+    }
+
     [Fact]
     public async Task ForeignCurrencyFirst_UsdPicked() {
         await Seed(Fact(1, 500m, Cad, Jan1, Dec31), Fact(2, 1496m, Usd, Jan1, Dec31));
@@ -67,5 +77,36 @@ public class FactUnitPreferenceTests {
             Fact(2, 500m, Cad, Jan1, Dec31));
         Assert.Equal(500m, SingleValue());
         Assert.Equal(500m, BatchValue());
+    }
+
+    // E3b: the unit returned is the picked fact's, so the adapter (E4) sees what it was given
+
+    [Fact]
+    public async Task Unit_WhenUsdAndCadTie_IsUsd() {
+        await Seed(Fact(1, 500m, Cad, Jan1, Dec31), Fact(2, 1496m, Usd, Jan1, Dec31));
+        Assert.Equal("usd", SingleUnit());
+        Assert.Equal("usd", BatchUnit());
+    }
+
+    [Fact]
+    public async Task Unit_WhenCadIsTheOnlyFact_IsCad() {
+        await Seed(Fact(1, 500m, new DataPointUnit(9, "CAD"), Jan1, Dec31));
+        Assert.Equal("cad", SingleUnit());
+        Assert.Equal("cad", BatchUnit());
+    }
+
+    [Fact]
+    public async Task Unit_WhenTwoForeignCurrenciesTie_IsTheLowestIdsCurrency() {
+        await Seed(Fact(7, 70m, Cny, Jan1, Dec31), Fact(5, 50m, Cad, Jan1, Dec31));
+        Assert.Equal("cad", SingleUnit());
+        Assert.Equal("cad", BatchUnit());
+    }
+
+    [Fact]
+    public async Task Unit_WhenAForeignFactHasTheLaterEndDate_IsTheForeignCurrency() {
+        await Seed(Fact(1, 900m, Usd, new DateOnly(2023, 1, 1), new DateOnly(2023, 12, 31)),
+            Fact(2, 500m, Cad, Jan1, Dec31));
+        Assert.Equal("cad", SingleUnit());
+        Assert.Equal("cad", BatchUnit());
     }
 }

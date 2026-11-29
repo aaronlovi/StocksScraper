@@ -89,6 +89,30 @@ public class GetScoringDataPointsTests {
     }
 
     [Fact]
+    public async Task GetScoringDataPoints_WhenTheLimitIsSix_ReturnsSixTenKDates() {
+        await SeedCompanyAndTaxonomy();
+        var submissions = new List<Submission>();
+        var points = new List<DataPoint>();
+        for (int i = 0; i < 7; i++) {
+            var reportDate = new DateOnly(2018 + i, 12, 31);
+            submissions.Add(new Submission(20 + (ulong)i, CompanyId, $"ref-{i}", FilingType.TenK, FilingCategory.Annual, reportDate, null));
+            points.Add(MakeDataPoint(2000 + (ulong)i, 20 + (ulong)i, 100, 1_000m + i, reportDate, reportDate));
+        }
+        await _dbm.BulkInsertSubmissions(submissions, _ct);
+        await _dbm.BulkInsertDataPoints(points, _ct);
+
+        Result<IReadOnlyCollection<ScoringConceptValue>> six = await _dbm.GetScoringDataPoints(CompanyId, ["StockholdersEquity"], 6, _ct);
+
+        Assert.True(six.IsSuccess);
+        var dates = new SortedSet<DateOnly>();
+        foreach (ScoringConceptValue v in six.Value!)
+            dates.Add(v.ReportDate);
+        Assert.Equal(6, dates.Count);
+        Assert.Equal(new DateOnly(2019, 12, 31), dates.Min);
+        Assert.Equal(new DateOnly(2024, 12, 31), dates.Max);
+    }
+
+    [Fact]
     public async Task GetScoringDataPoints_IncludesTenQWhenMoreRecent() {
         await SeedCompanyAndTaxonomy();
 

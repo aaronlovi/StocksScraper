@@ -39,7 +39,7 @@ export interface BacktestChart {
   ]
 })
 export class GrahamBacktestReportComponent implements OnInit {
-  minScore = 15;
+  minScore = 16;
   interval: 'monthly' | 'weekly' = 'monthly';
   policy: 'all' | 'filing' | 'price' = 'all';
   financials: FinancialsFilter = null;
@@ -117,7 +117,7 @@ export class GrahamBacktestReportComponent implements OnInit {
       this.confirm = true;
     }
     const minScoreParam = Number(params.get('minScore'));
-    if (minScoreParam >= 13 && minScoreParam <= 15) {
+    if (minScoreParam >= 14 && minScoreParam <= 16) {
       this.minScore = minScoreParam;
     }
     this.fetchBacktest();

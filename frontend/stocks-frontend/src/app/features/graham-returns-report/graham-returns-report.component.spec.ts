@@ -31,6 +31,12 @@ function makePaginatedResponse(): PaginatedResponse<CompanyScoreReturnSummary> {
   };
 }
 
+function optionsOf(root: HTMLElement, label: string): (string | undefined)[] {
+  const labels: HTMLElement[] = Array.from(root.querySelectorAll('.filters label'));
+  const found = labels.find(l => l.textContent?.includes(label))!;
+  return Array.from(found.querySelectorAll('option')).map(o => o.textContent?.trim());
+}
+
 describe('GrahamReturnsReportComponent', () => {
   let httpMock: HttpTestingController;
 
@@ -157,5 +163,16 @@ describe('GrahamReturnsReportComponent', () => {
       const pagEl = fixture.nativeElement.querySelector('app-pagination');
       expect(pagEl).toBeTruthy();
     });
+  });
+
+  it('should default to all 16 checks and offer the top groups', () => {
+    const fixture = TestBed.createComponent(GrahamReturnsReportComponent);
+    fixture.detectChanges();
+    const req = httpMock.expectOne(r => r.url.startsWith('/api/reports/graham-returns'));
+    expect(req.request.url).toContain('minScore=16');
+    req.flush(makePaginatedResponse());
+    fixture.detectChanges();
+
+    expect(optionsOf(fixture.nativeElement, 'Min Score')).toEqual(['Any', '16', '15+', '14+', '13+', '10+', '9+', '8+', '7+', '5+']);
   });
 });

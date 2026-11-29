@@ -29,6 +29,12 @@ function makeResponse(): PaginatedResponse<CompanyScoreSummary> {
   };
 }
 
+function optionsOf(root: HTMLElement, label: string): (string | undefined)[] {
+  const labels: HTMLElement[] = Array.from(root.querySelectorAll('.filters label'));
+  const found = labels.find(l => l.textContent?.includes(label))!;
+  return Array.from(found.querySelectorAll('option')).map(o => o.textContent?.trim());
+}
+
 describe('ScoresReportComponent', () => {
   let httpMock: HttpTestingController;
 
@@ -146,5 +152,25 @@ describe('ScoresReportComponent', () => {
     const req = httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?'));
     expect(req.request.url).not.toContain('scorecard=');
     req.flush(makeResponse());
+  });
+
+  it('should offer the 16, 15+ and 14+ groups above the lower scores', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?')).flush(makeResponse());
+    fixture.detectChanges();
+
+    expect(optionsOf(fixture.nativeElement, 'Min Score')).toEqual(['Any', '16', '15+', '14+', '10+', '9+', '8+', '7+', '5+']);
+  });
+
+  it('should highlight a row that passes all 16 checks, not a legacy 15 of 15', () => {
+    const fixture = TestBed.createComponent(ScoresReportComponent);
+    const component = fixture.componentInstance;
+
+    expect(component.rowHighlightClass(16, 16)).toBe('row-perfect');
+    expect(component.rowHighlightClass(15, 16)).toBe('row-near-perfect');
+    expect(component.rowHighlightClass(15, 15)).toBe('');
+    fixture.detectChanges();
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/scores?')).flush(makeResponse());
   });
 });

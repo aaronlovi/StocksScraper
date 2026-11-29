@@ -42,7 +42,7 @@ export class GrahamReturnsReportComponent implements OnInit {
   page = signal(1);
   pageSize = 50;
   sort = new SortState('overallScore');
-  minScore: number | null = 15;
+  minScore: number | null = 16;
   exchange: string | null = null;
   startDate: string = defaultStartDate();
 
@@ -59,7 +59,7 @@ export class GrahamReturnsReportComponent implements OnInit {
   readonly fmtInvested = (val: number | null | undefined) => fmtInvestedFn(val, '');
   readonly returnClass = returnClassFn;
   readonly scoreBadgeClass = scoreBadgeClassFn;
-  readonly rowHighlightClass = (score: number, computableChecks: number) => rowHighlightClassFn(score, computableChecks, 15);
+  readonly rowHighlightClass = (score: number, computableChecks: number) => rowHighlightClassFn(score, computableChecks, 16);
 
   constructor(private api: ApiService) {}
 

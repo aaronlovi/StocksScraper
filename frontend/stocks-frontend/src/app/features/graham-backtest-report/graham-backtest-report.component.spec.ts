@@ -47,6 +47,12 @@ function makeReport(): GrahamBacktestReport {
   };
 }
 
+function optionsOf(root: HTMLElement, label: string): (string | undefined)[] {
+  const labels: HTMLElement[] = Array.from(root.querySelectorAll('.filters label'));
+  const found = labels.find(l => l.textContent?.includes(label))!;
+  return Array.from(found.querySelectorAll('option')).map(o => o.textContent?.trim());
+}
+
 describe('GrahamBacktestReportComponent', () => {
   let httpMock: HttpTestingController;
 
@@ -257,6 +263,36 @@ describe('GrahamBacktestReportComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.componentInstance.error()).toContain('No score snapshots');
+  });
+
+  it('should default to all 16 checks and offer the 16, 15+ and 14+ groups', () => {
+    const fixture = TestBed.createComponent(GrahamBacktestReportComponent);
+    fixture.detectChanges();
+    const req = httpMock.expectOne(r => r.url.startsWith('/api/reports/graham-backtest'));
+    expect(req.request.url).toContain('minScore=16');
+    req.flush(makeReport());
+    fixture.detectChanges();
+
+    expect(optionsOf(fixture.nativeElement, 'Min Score')).toEqual(['16', '15+', '14+']);
+    expect(fixture.nativeElement.querySelector('.page-subtitle').textContent).toContain('16 of 16');
+  });
+
+  it('should ignore a min score outside 14..16 from query params', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [GrahamBacktestReportComponent],
+      providers: [
+        provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({ minScore: '13' }) } } }
+      ]
+    }).compileComponents();
+    httpMock = TestBed.inject(HttpTestingController);
+
+    const fixture = TestBed.createComponent(GrahamBacktestReportComponent);
+    fixture.detectChanges();
+    httpMock.expectOne(r => r.url.startsWith('/api/reports/graham-backtest') && r.url.includes('minScore=16')).flush(makeReport());
+
+    expect(fixture.componentInstance.minScore).toBe(16);
   });
 });
 

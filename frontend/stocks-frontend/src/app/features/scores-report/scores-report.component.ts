@@ -48,7 +48,7 @@ export class ScoresReportComponent implements OnInit {
   readonly fmtPct = (val: number | null | undefined) => fmtPctFn(val, '');
   readonly fmtPrice = (val: number | null | undefined) => fmtPriceFn(val, '');
   readonly scoreBadgeClass = scoreBadgeClassFn;
-  readonly rowHighlightClass = (score: number, computableChecks: number) => rowHighlightClassFn(score, computableChecks, 15);
+  readonly rowHighlightClass = (score: number, computableChecks: number) => rowHighlightClassFn(score, computableChecks, 16);
 
   /** The FX marker's tooltip: the rate used, or that none was found. */
   readonly fxTitle = (row: CompanyScoreSummary): string => (row.shared ? fxNote(row.shared) : null) ?? '';

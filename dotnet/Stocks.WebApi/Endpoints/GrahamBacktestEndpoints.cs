@@ -14,6 +14,12 @@ using Stocks.WebApi.Middleware;
 namespace Stocks.WebApi.Endpoints;
 
 public static class GrahamBacktestEndpoints {
+    /// <summary>The checks on every scorecard (the shared core's 16).</summary>
+    private const int CheckCount = 16;
+
+    /// <summary>The backtest's minimum score: all 16 by default (Q-19's top group), clamped to 0..16.</summary>
+    public static int ResolveMinScore(int? minScore) => Math.Clamp(minScore ?? CheckCount, 0, CheckCount);
+
     public static void MapGrahamBacktestEndpoints(this IEndpointRouteBuilder app) {
         _ = app.MapGet("/api/reports/graham-snapshot-dates",
             async (IDbmService dbm, CancellationToken ct) => {
@@ -63,9 +69,7 @@ public static class GrahamBacktestEndpoints {
                    GrahamBacktestService service,
                    CancellationToken ct) => {
 
-                int min = minScore ?? 15;
-                if (min < 0) min = 0;
-                if (min > 15) min = 15;
+                int min = ResolveMinScore(minScore);
 
                 GrahamBacktestInterval grid = string.Equals(interval, "weekly", StringComparison.OrdinalIgnoreCase)
                     ? GrahamBacktestInterval.Weekly

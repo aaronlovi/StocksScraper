@@ -1,7 +1,7 @@
 <h2>Graham Backtest</h2>
 <p class="page-subtitle">
   Rebalanced simulation: at each {{ interval === 'weekly' ? 'Friday' : 'month-end' }}, buy every
-  company that scored {{ minScore }}/15 on that day (using only information available back then),
+  company that passed at least {{ minScore }} of 16 checks on that day (using only information available back then),
   hold until the next rebalance, then roll into the new list. Compared against SPY.
 </p>
 
@@ -16,7 +16,7 @@
   <label>
     Trade on
     <select [(ngModel)]="policy" (ngModelChange)="onFilterChange()">
-      <option value="all">All changes (15/15 signal)</option>
+      <option value="all">All changes (top-group signal)</option>
       <option value="filing">New filings only</option>
       <option value="price">Price moves only</option>
     </select>
@@ -24,9 +24,9 @@
   <label>
     Min Score
     <select [(ngModel)]="minScore" (ngModelChange)="onFilterChange()">
-      <option [ngValue]="15">15</option>
+      <option [ngValue]="16">16</option>
+      <option [ngValue]="15">15+</option>
       <option [ngValue]="14">14+</option>
-      <option [ngValue]="13">13+</option>
     </select>
   </label>
   <label>

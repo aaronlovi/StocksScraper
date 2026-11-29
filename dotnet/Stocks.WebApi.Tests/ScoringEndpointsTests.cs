@@ -161,4 +161,24 @@ public class ScoringEndpointsTests : IClassFixture<WebApplicationFactory<Program
         Assert.True(root.TryGetProperty("sharesOutstanding", out _));
         Assert.True(root.TryGetProperty("yearsOfData", out _));
     }
+
+    [Fact]
+    public async Task GetScoring_WhenAnOrdinaryUsdCompany_CarriesTheScorecardStaleAndFxFields() {
+        await SeedScoringData();
+
+        HttpResponseMessage response = await _client.GetAsync($"/api/companies/{CompanyCik}/scoring");
+        string body = await response.Content.ReadAsStringAsync();
+
+        using JsonDocument doc = JsonDocument.Parse(body);
+        JsonElement root = doc.RootElement;
+        Assert.Equal("Ordinary", root.GetProperty("scorecardName").GetString());
+        Assert.Equal(JsonValueKind.True, root.GetProperty("isStale").ValueKind); // the 2024 report is old by now
+        Assert.Equal(JsonValueKind.False, root.GetProperty("fxMissing").ValueKind);
+        Assert.Equal("USD", root.GetProperty("reportingCurrency").GetString());
+        Assert.Equal("USD", root.GetProperty("displayCurrency").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("fxRate").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("fxRateDate").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("fxRateSource").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("financialFigures").ValueKind);
+    }
 }

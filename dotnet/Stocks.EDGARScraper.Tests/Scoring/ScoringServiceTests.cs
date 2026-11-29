@@ -1143,7 +1143,7 @@ public class ScoringServiceTests {
         ScoringResult scoring = result.Value!;
 
         // Verify structure (16 checks on the shared core, E6a)
-        Assert.Equal(16, scoring.Scorecard.Count);
+        Assert.Equal(16, scoring.Checks.Count);
         Assert.Equal(5, scoring.YearsOfData);
         Assert.Equal(196m, scoring.PricePerShare);
         Assert.Equal(new DateOnly(2025, 1, 15), scoring.PriceDate);

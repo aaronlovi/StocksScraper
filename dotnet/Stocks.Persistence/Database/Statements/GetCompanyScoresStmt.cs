@@ -44,6 +44,12 @@ internal sealed class GetCompanyScoresStmt : QueryDbStmtBase {
     private int _checkResultsIndex = -1;
     private int _sicCodeIndex = -1;
     private int _sicDescriptionIndex = -1;
+    private int _isStaleIndex = -1;
+    private int _fxMissingIndex = -1;
+    private int _reportingCurrencyIndex = -1;
+    private int _fxRateIndex = -1;
+    private int _fxRateDateIndex = -1;
+    private int _fxRateSourceIndex = -1;
     private int _totalCountIndex = -1;
 
     public GetCompanyScoresStmt(PaginationRequest pagination, ScoresSortBy sortBy,
@@ -60,7 +66,8 @@ internal sealed class GetCompanyScoresStmt : QueryDbStmtBase {
 
     public PagedResults<CompanyScoreSummary> GetPagedResults() => new(_results, PaginationResponse);
 
-    private static string BuildSql(ScoresSortBy sortBy, SortDirection sortDir, ScoresFilter? filter) {
+    /// <summary>The list query; it reads the shared core's columns except the per-row financial_figures jsonb (E11a).</summary>
+    internal static string BuildSql(ScoresSortBy sortBy, SortDirection sortDir, ScoresFilter? filter) {
         string orderColumn = sortBy switch {
             ScoresSortBy.BookValue => "book_value",
             ScoresSortBy.MarketCap => "market_cap",
@@ -105,6 +112,7 @@ SELECT s.company_id, s.cik, company_name, ticker, exchange,
     estimated_return_cf, estimated_return_oe,
     price_per_share, price_date, shares_outstanding,
     current_dividends_paid, max_buy_price, percentage_upside, computed_at, check_results,
+    is_stale, fx_missing, reporting_currency, fx_rate, fx_rate_date, fx_rate_source,
     c.sic_code, c.sic_description,
     COUNT(*) OVER() AS total_count
 FROM company_scores s
@@ -146,6 +154,12 @@ LIMIT @limit OFFSET @offset";
         _checkResultsIndex = reader.GetOrdinal("check_results");
         _sicCodeIndex = reader.GetOrdinal("sic_code");
         _sicDescriptionIndex = reader.GetOrdinal("sic_description");
+        _isStaleIndex = reader.GetOrdinal("is_stale");
+        _fxMissingIndex = reader.GetOrdinal("fx_missing");
+        _reportingCurrencyIndex = reader.GetOrdinal("reporting_currency");
+        _fxRateIndex = reader.GetOrdinal("fx_rate");
+        _fxRateDateIndex = reader.GetOrdinal("fx_rate_date");
+        _fxRateSourceIndex = reader.GetOrdinal("fx_rate_source");
         _totalCountIndex = reader.GetOrdinal("total_count");
     }
 
@@ -171,6 +185,20 @@ LIMIT @limit OFFSET @offset";
         }
 
         return parameters;
+    }
+
+    /// <summary>The row's shared core fields; null for a row from before the core (no reporting currency).</summary>
+    private SharedScoreFields? ReadShared(NpgsqlDataReader reader) {
+        if (reader.IsDBNull(_reportingCurrencyIndex))
+            return null;
+        return new SharedScoreFields(
+            null,
+            !reader.IsDBNull(_isStaleIndex) && reader.GetBoolean(_isStaleIndex),
+            !reader.IsDBNull(_fxMissingIndex) && reader.GetBoolean(_fxMissingIndex),
+            reader.GetString(_reportingCurrencyIndex),
+            reader.IsDBNull(_fxRateIndex) ? null : reader.GetDecimal(_fxRateIndex),
+            reader.IsDBNull(_fxRateDateIndex) ? null : DateOnly.FromDateTime(reader.GetDateTime(_fxRateDateIndex)),
+            reader.IsDBNull(_fxRateSourceIndex) ? null : reader.GetString(_fxRateSourceIndex));
     }
 
     protected override bool ProcessCurrentRow(NpgsqlDataReader reader) {
@@ -210,7 +238,8 @@ LIMIT @limit OFFSET @offset";
             reader.GetDateTime(_computedAtIndex),
             reader.IsDBNull(_checkResultsIndex) ? null : reader.GetString(_checkResultsIndex),
             reader.IsDBNull(_sicCodeIndex) ? null : reader.GetInt32(_sicCodeIndex),
-            reader.IsDBNull(_sicDescriptionIndex) ? null : reader.GetString(_sicDescriptionIndex));
+            reader.IsDBNull(_sicDescriptionIndex) ? null : reader.GetString(_sicDescriptionIndex),
+            ReadShared(reader));
         _results.Add(result);
         return true;
     }

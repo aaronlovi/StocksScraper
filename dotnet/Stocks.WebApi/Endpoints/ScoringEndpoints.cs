@@ -40,7 +40,7 @@ public static class ScoringEndpoints {
 
                 // Build scorecard array
                 var scorecard = new List<object>();
-                foreach (ScoringCheck check in result.Scorecard) {
+                foreach (ScoringCheck check in result.Checks) {
                     string resultStr = check.Result switch {
                         ScoringCheckResult.Pass => "pass",
                         ScoringCheckResult.Fail => "fail",
@@ -82,6 +82,15 @@ public static class ScoringEndpoints {
                     sharesOutstanding = result.SharesOutstanding,
                     maxBuyPrice = result.MaxBuyPrice,
                     percentageUpside = result.PercentageUpside,
+                    scorecardName = result.Scorecard.ToString(),
+                    isStale = result.Shared.IsStale,
+                    fxMissing = result.Shared.FxMissing,
+                    reportingCurrency = result.Shared.ReportingCurrency,
+                    displayCurrency = result.DisplayCurrency,
+                    fxRate = result.Shared.FxRate,
+                    fxRateDate = result.Shared.FxRateDate?.ToString("yyyy-MM-dd"),
+                    fxRateSource = result.Shared.FxRateSource,
+                    financialFigures = result.FinancialFigures,
                 });
             });
     }

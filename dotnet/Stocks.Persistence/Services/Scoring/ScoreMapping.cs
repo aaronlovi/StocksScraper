@@ -64,7 +64,8 @@ public static class ScoreMapping {
             figures.RoeOwnerEarnings.SignFail);
     }
 
-    private static SharedScoreFields ToSharedFields(CoreScore core) {
+    /// <summary>The core's extra row fields (V025): the financial figures as JSON, stale, FX and the rate used.</summary>
+    public static SharedScoreFields ToSharedFields(CoreScore core) {
         ScoreResult score = core.Score;
         string? financialJson = score.DisplayFigures.Financial is null
             ? null

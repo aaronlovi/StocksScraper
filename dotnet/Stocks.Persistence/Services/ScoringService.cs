@@ -586,7 +586,11 @@ public class ScoringService {
             priceDate,
             sharesOutstanding,
             score.MaxPrice,
-            score.PercentageUpside);
+            score.PercentageUpside,
+            score.Scorecard,
+            ScoreMapping.ToSharedFields(core.Value),
+            score.DisplayCurrency,
+            score.DisplayFigures.Financial);
 
         return Result<ScoringResult>.Success(result);
     }

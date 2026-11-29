@@ -474,7 +474,7 @@ public class BatchScoringServiceTests {
 
         Assert.True(result.IsSuccess);
         Assert.Equal(120_000_000m, result.Value!.Metrics.AverageNetCashFlow);
-        Assert.Equal(16, result.Value.Scorecard.Count);
+        Assert.Equal(16, result.Value.Checks.Count);
     }
 
     [Fact]

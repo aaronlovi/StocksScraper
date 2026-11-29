@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Stocks.DataModels.Scoring;
+using FinancialFigures = InnoAndLogic.Scoring.Rules.Aggregation.FinancialFigures;
 
 namespace EDGARScraper.Services;
 
@@ -10,11 +11,13 @@ namespace EDGARScraper.Services;
 /// Formats score details as CSV rows for the read-only <c>--snapshot-scores</c> command.
 /// One row per company: identity, score, computable checks, years of data, each check as
 /// P/F/N, the summary's metric columns, then <c>sic_code</c> and <c>is_financial</c> (1/0,
-/// from the summary's SIC). Compare two snapshots with <c>scripts/score_snapshot_diff.py</c>
-/// (<c>--split financials</c> reads the trailing columns).
+/// from the summary's SIC). The value rows then add the shared core's fields (E12): the stored
+/// scorecard, the stale and FX flags (1/0), the reporting currency and the rate used, and the V5
+/// financial figures (empty on the ordinary scorecard; the ROEs in percent). Compare two snapshots
+/// with <c>scripts/score_snapshot_diff.py</c> (<c>--split financials</c> or <c>--split group</c>).
 /// </summary>
 internal static class ScoreSnapshotCsv {
-    internal const int ValueCheckCount = 15;
+    internal const int ValueCheckCount = 16;
     internal const int MoatCheckCount = 13;
 
     private static readonly string[] ValueMetricColumns = [
@@ -22,11 +25,21 @@ internal static class ScoreSnapshotCsv {
         "roe_cf", "roe_oe", "ret_cf", "ret_oe", "max_buy",
     ];
 
+    private static readonly string[] ValueSharedColumns = [
+        "scorecard", "is_stale", "fx_missing", "reporting_currency", "fx_rate", "fx_rate_date",
+        "tangible", "lower_earnings", "roe_ni_pct", "roe_econ_pct", "quality", "growth", "equity_to_assets",
+    ];
+
     private static readonly string[] MoatMetricColumns = [
         "roe_cf", "roe_oe", "capex_ratio", "interest_cov", "de", "est_ret_oe", "gm", "om", "cagr",
     ];
 
-    internal static string ValueHeader() => BuildHeader(ValueCheckCount, ValueMetricColumns);
+    internal static string ValueHeader() {
+        var sb = new StringBuilder(BuildHeader(ValueCheckCount, ValueMetricColumns));
+        foreach (string column in ValueSharedColumns)
+            sb.Append(',').Append(column);
+        return sb.ToString();
+    }
 
     internal static string MoatHeader() => BuildHeader(MoatCheckCount, MoatMetricColumns);
 
@@ -41,6 +54,7 @@ internal static class ScoreSnapshotCsv {
             s.AverageRoeCF, s.AverageRoeOE, s.EstimatedReturnCF, s.EstimatedReturnOE, s.MaxBuyPrice,
         ]);
         AppendIndustry(sb, s.SicCode);
+        AppendShared(sb, s, detail.Financial);
         return sb.ToString();
     }
 
@@ -107,6 +121,24 @@ internal static class ScoreSnapshotCsv {
             sb.Append(sicCode.Value.ToString(CultureInfo.InvariantCulture));
         sb.Append(',').Append(FinancialGroupMap.IsFinancial(sicCode) ? '1' : '0');
     }
+
+    /// <summary>The value row's shared core columns, in <see cref="ValueSharedColumns"/> order; empty fields where a value is missing.</summary>
+    private static void AppendShared(StringBuilder sb, CompanyScoreSummary s, FinancialFigures? financial) {
+        sb.Append(',').Append(s.Scorecard?.ToString() ?? string.Empty);
+        SharedScoreFields? shared = s.Shared;
+        sb.Append(',').Append(shared is null ? string.Empty : Flag(shared.IsStale));
+        sb.Append(',').Append(shared is null ? string.Empty : Flag(shared.FxMissing));
+        sb.Append(',').Append(shared?.ReportingCurrency ?? string.Empty);
+        sb.Append(',').Append(FormatNumber(shared?.FxRate));
+        sb.Append(',').Append(shared?.FxRateDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty);
+        AppendNumbers(sb, [
+            financial?.TangibleCommonEquity, financial?.LowerEarnings,
+            financial?.RoeNetIncome.Value, financial?.RoeEconomic.Value,
+            financial?.Quality, financial?.Growth, financial?.EquityToAssetsPct,
+        ]);
+    }
+
+    private static string Flag(bool value) => value ? "1" : "0";
 
     private static void AppendNumbers(StringBuilder sb, decimal?[] values) {
         foreach (decimal? value in values)

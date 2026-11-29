@@ -515,7 +515,7 @@ public class ScoringService {
 
             CompanyScoreSummary summary = ScoreMapping.ToSummary(companyId, cik, companyName, ticker, exchange,
                 pricePerShare, priceDate, sharesOutstanding, now, core.Value);
-            results.Add(new CompanyScoreDetail(summary, ScoreMapping.ToChecks(core.Value.Score)));
+            results.Add(new CompanyScoreDetail(summary, ScoreMapping.ToChecks(core.Value.Score), core.Value.Score.DisplayFigures.Financial));
 
             scored++;
             if (scored % logInterval == 0)

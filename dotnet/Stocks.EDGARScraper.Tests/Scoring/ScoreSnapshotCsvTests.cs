@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EDGARScraper.Services;
+using InnoAndLogic.Scoring.Rules.Aggregation;
 using Stocks.DataModels.Scoring;
 
 namespace Stocks.EDGARScraper.Tests.Scoring;
@@ -25,9 +26,11 @@ public class ScoreSnapshotCsvTests {
     public void ValueHeader_ListsIdentityChecksAndMetrics() {
         Assert.Equal(
             "company_id,ticker,score,computable,years,"
-            + "c01,c02,c03,c04,c05,c06,c07,c08,c09,c10,c11,c12,c13,c14,c15,"
+            + "c01,c02,c03,c04,c05,c06,c07,c08,c09,c10,c11,c12,c13,c14,c15,c16,"
             + "book_value,market_cap,de,pb,db,adj_re,avg_ncf,avg_oe,roe_cf,roe_oe,ret_cf,ret_oe,max_buy,"
-            + "sic_code,is_financial",
+            + "sic_code,is_financial,"
+            + "scorecard,is_stale,fx_missing,reporting_currency,fx_rate,fx_rate_date,"
+            + "tangible,lower_earnings,roe_ni_pct,roe_econ_pct,quality,growth,equity_to_assets",
             ScoreSnapshotCsv.ValueHeader());
     }
 
@@ -53,9 +56,11 @@ public class ScoreSnapshotCsvTests {
 
         string row = ScoreSnapshotCsv.FormatValueRow(new CompanyScoreDetail(summary, checks));
 
+        // 15 checks given, so c16 is empty; no stored scorecard or shared fields (a row from before the core)
         Assert.Equal(
-            "36,,6,10,3,P,F,N,P,F,N,P,F,N,P,F,N,P,F,N,"
-            + "-2070069,,0,,0,-10784882,2313112.666667,8974816.333333,18.438633,63.933803,,,-0.719973,,0",
+            "36,,6,10,3,P,F,N,P,F,N,P,F,N,P,F,N,P,F,N,,"
+            + "-2070069,,0,,0,-10784882,2313112.666667,8974816.333333,18.438633,63.933803,,,-0.719973,,0"
+            + ",,,,,,,,,,,,,",
             row);
     }
 
@@ -97,7 +102,27 @@ public class ScoreSnapshotCsvTests {
             1, "320193", null, "AAPL", null, 0, 0, 1,
             null, null, null, null, null, null, null, null, null, null, null, null, DateTime.UnixEpoch) with { SicCode = 3571 };
 
-        Assert.EndsWith(",6021,1", ScoreSnapshotCsv.FormatValueRow(new CompanyScoreDetail(bank, [])));
+        Assert.Contains(",6021,1,", ScoreSnapshotCsv.FormatValueRow(new CompanyScoreDetail(bank, [])));
         Assert.EndsWith(",3571,0", ScoreSnapshotCsv.FormatMoatRow(new CompanyMoatScoreDetail(apple, [])));
+    }
+
+    [Fact]
+    public void FormatValueRow_WhenAFinancialScore_WritesItsScorecardFlagsRateAndV5Figures() {
+        var shared = new SharedScoreFields(null, IsStale: true, FxMissing: false, "CAD", 0.724m, new DateOnly(2026, 10, 30), "boc");
+        CompanyScoreSummary summary = new CompanyScoreSummary(
+            7, "7", null, "BNK", null, 14, 16, 5,
+            null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, DateTime.UnixEpoch, "B" + new string('P', 16), Shared: shared) with { SicCode = 6021 };
+        var financial = new FinancialFigures {
+            TangibleCommonEquity = 6_000_000_000m, LowerEarnings = 700_000_000m,
+            RoeNetIncome = new RoeResult(11.2m, false, 5, 0m, 0m, []),
+            RoeEconomic = new RoeResult(9.8m, false, 5, 0m, 0m, []),
+            Quality = 0.88m, Growth = 0.071m, EquityToAssetsPct = 9.4m,
+        };
+
+        string row = ScoreSnapshotCsv.FormatValueRow(new CompanyScoreDetail(summary, MakeChecks(16, ScoringCheckResult.Pass), financial));
+
+        Assert.Contains(",P,P,P,P,P,P,P,P,P,P,P,P,P,P,P,P,", row);
+        Assert.EndsWith(",6021,1,Bank,1,0,CAD,0.724,2026-10-30,6000000000,700000000,11.2,9.8,0.88,0.071,9.4", row);
     }
 }

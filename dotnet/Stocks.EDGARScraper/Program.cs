@@ -407,7 +407,8 @@ internal partial class Program {
 
     /// <summary>
     /// The shared scoring core's FX refresher (Shared Scoring LLD 10.3): the Bank of Canada, Frankfurter as fallback, and
-    /// a store on its own <see cref="NpgsqlDataSource"/>, since EDGAR's executor and the core's don't mix.
+    /// a store on its own <see cref="NpgsqlDataSource"/>, since EDGAR's executor and the core's don't mix. Also the
+    /// rate reader the scoring uses (LLD 10.2, E6b), on the same data source.
     /// </summary>
     private static void AddFxRateRefresher(IServiceCollection services, IConfiguration configuration) {
         static void SetTimeout(HttpClient client) => client.Timeout = FxHttpTimeout;
@@ -421,7 +422,10 @@ internal partial class Program {
                     new BankOfCanadaFetcher(http.CreateClient(FxSources.BankOfCanada)),
                     new FrankfurterFetcher(http.CreateClient(FxSources.Frankfurter)),
                     new FxRateStore(p.GetRequiredService<NpgsqlDataSource>()));
-            });
+            })
+            .AddSingleton<IFxRateReader>(p => new FxRateReader(
+                p.GetRequiredService<NpgsqlDataSource>(),
+                Stocks.Persistence.Services.Scoring.ScoringCoreRunner.EvaluationRules.MaxFxRateLagDays));
     }
 
     private static bool DoesConfigContainConnectionString(IConfiguration configuration)
@@ -1052,7 +1056,7 @@ internal partial class Program {
     }
 
     private static async Task<Result> ComputeAndStoreAllScoresAsync() {
-        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger);
+        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger, _svp!.GetService<IFxRateReader>());
         CancellationToken ct = CancellationToken.None;
 
         _logger.LogInformation("Computing scores for all companies...");
@@ -1137,7 +1141,7 @@ internal partial class Program {
     }
 
     private static async Task<Result> ComputeAndStoreScoreSnapshotsAsync(DateOnly from, DateOnly to, bool weekly) {
-        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger);
+        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger, _svp!.GetService<IFxRateReader>());
         CancellationToken ct = CancellationToken.None;
 
         // Enumerate snapshot dates within [from, to]: every Friday, or every month-end
@@ -1238,7 +1242,7 @@ internal partial class Program {
                 sicResult.ErrorMessage);
         }
 
-        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger);
+        var scoringService = new Stocks.Persistence.Services.ScoringService(_dbm!, _logger, _svp!.GetService<IFxRateReader>());
         Result<IReadOnlyCollection<Stocks.DataModels.Scoring.CompanyScoreDetail>> valueResult =
             await scoringService.ComputeAllScoreDetails(ct);
         if (valueResult.IsFailure || valueResult.Value is null)

@@ -40,7 +40,8 @@ public class BatchScoringServiceTests {
     }
 
     private async Task SeedCompanyWithScoringData(ulong companyId, ulong cik, string name,
-        string ticker, string exchange, int numYears) {
+        string ticker, string exchange, int numYears, DataPointUnit? money = null) {
+        DataPointUnit UsdUnit = money ?? BatchScoringServiceTests.UsdUnit;
         await _dbm.BulkInsertCompanies([new Company(companyId, cik, "EDGAR")], _ct);
         await _dbm.BulkInsertCompanyNames([new CompanyName(companyId * 100, companyId, name)], _ct);
         await _dbm.BulkInsertCompanyTickers([new CompanyTicker(companyId, ticker, exchange)], _ct);
@@ -411,7 +412,7 @@ public class BatchScoringServiceTests {
         Assert.Equal(1, batchScore.YearsOfData);
     }
 
-    #region Financing-total net cash flow for financials (E5) tests
+    #region Financials on the chain net cash flow (E5 retired) tests
 
     private const int FINANCING_CONCEPT_ID = 13;
 
@@ -472,7 +473,7 @@ public class BatchScoringServiceTests {
     }
 
     [Fact]
-    public async Task E5_Single_NoSic_UsesChains() {
+    public async Task Single_WhenThereIsNoSic_UsesTheChainNcf() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithScoringData(1, 111, "Unknown", "UNKN", "NYSE", 5);
         await SeedFinancingTotal(1, 5, 100_000_000m);
@@ -482,6 +483,152 @@ public class BatchScoringServiceTests {
 
         Assert.True(result.IsSuccess);
         Assert.Equal(120_000_000m, result.Value!.Metrics.AverageNetCashFlow);
+    }
+
+    #endregion
+
+    #region FX rates (E6b)
+
+    private static readonly DataPointUnit CadUnit = new(3, "CAD");
+    private static readonly DateOnly RateDate = new(2026, 10, 30);
+
+    /// <summary>A reader with fixed rates into USD; counts its loads and can fail.</summary>
+    private sealed class FakeFxRateReader : InnoAndLogic.Scoring.Data.Fx.IFxRateReader {
+        private readonly Dictionary<string, decimal> _toUsd;
+        private readonly bool _fails;
+
+        public FakeFxRateReader(Dictionary<string, decimal> toUsd, bool fails = false) {
+            _toUsd = toUsd;
+            _fails = fails;
+        }
+
+        public int Loads { get; private set; }
+
+        public DateOnly? LastScoringDate { get; private set; }
+
+        public Task<InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Rules.Input.FxConversion?>> GetScoringRate(
+            string from, string to, DateOnly scoringDate, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>> LoadForScoringDate(
+            IReadOnlyList<string> currencies, DateOnly scoringDate, CancellationToken ct) {
+            Loads++;
+            LastScoringDate = scoringDate;
+            if (_fails)
+                return Task.FromResult(InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>.Failure(
+                    InnoAndLogic.Scoring.Rules.Common.ErrorCodes.FxUnavailable, "the database is down"));
+            return Task.FromResult(InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot>.Success(
+                new FakeSnapshot(_toUsd)));
+        }
+    }
+
+    private sealed class FakeSnapshot(Dictionary<string, decimal> toUsd) : InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot {
+        public DateOnly Target => RateDate;
+
+        public InnoAndLogic.Scoring.Rules.Input.FxConversion? Get(string from, string to) =>
+            to == "USD" && toUsd.TryGetValue(from, out decimal rate)
+                ? new InnoAndLogic.Scoring.Rules.Input.FxConversion(rate, RateDate, "boc")
+                : null;
+    }
+
+    [Fact]
+    public async Task Batch_WhenACadFilerHasARate_ConvertsItAndStoresTheRate() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 49938, "Imperial Oil", "IMO", "NYSE", 5, CadUnit);
+        await SeedCompanyWithScoringData(2, 320193, "Apple Inc", "AAPL", "NASDAQ", 5);
+        await SeedPrices("IMO", 60m);
+        await SeedPrices("AAPL", 250m);
+        var reader = new FakeFxRateReader(new Dictionary<string, decimal> { ["CAD"] = 0.72m });
+
+        var service = new ScoringService(_dbm, null, reader);
+        Result<IReadOnlyCollection<CompanyScoreSummary>> result = await service.ComputeAllScores(_ct);
+
+        Assert.True(result.IsSuccess);
+        var byId = new Dictionary<ulong, CompanyScoreSummary>();
+        foreach (CompanyScoreSummary s in result.Value!)
+            byId[s.CompanyId] = s;
+        SharedScoreFields cad = byId[1].Shared!;
+        Assert.Equal("CAD", cad.ReportingCurrency);
+        Assert.False(cad.FxMissing);
+        Assert.Equal(0.72m, cad.FxRate);
+        Assert.Equal(RateDate, cad.FxRateDate);
+        Assert.Equal("boc", cad.FxRateSource);
+        Assert.Equal(600_000_000m * 0.72m - 80_000_000m * 0.72m, byId[1].BookValue);
+        SharedScoreFields usd = byId[2].Shared!;
+        Assert.False(usd.FxMissing);
+        Assert.Null(usd.FxRate);
+        Assert.Equal(1, reader.Loads);
+    }
+
+    [Fact]
+    public async Task Batch_WhenNoRateIsWithinTheLag_FlagsTheCadFilerFxMissing() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 49938, "Imperial Oil", "IMO", "NYSE", 5, CadUnit);
+        await SeedPrices("IMO", 60m);
+        var reader = new FakeFxRateReader([]);
+
+        var service = new ScoringService(_dbm, null, reader);
+        Result<IReadOnlyCollection<CompanyScoreSummary>> result = await service.ComputeAllScores(_ct);
+
+        Assert.True(result.IsSuccess);
+        SharedScoreFields cad = Assert.Single(result.Value!).Shared!;
+        Assert.True(cad.FxMissing);
+        Assert.Null(cad.FxRate);
+    }
+
+    [Fact]
+    public async Task Batch_WhenTheRateReadFails_FailsTheRun() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 320193, "Apple Inc", "AAPL", "NASDAQ", 5);
+        var reader = new FakeFxRateReader([], fails: true);
+
+        var service = new ScoringService(_dbm, null, reader);
+        Result<IReadOnlyCollection<CompanyScoreSummary>> result = await service.ComputeAllScores(_ct);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("FX", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task AsOf_WhenScored_LoadsTheRatesForTheAsOfDate() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 320193, "Apple Inc", "AAPL", "NASDAQ", 5);
+        var reader = new FakeFxRateReader([]);
+
+        var service = new ScoringService(_dbm, null, reader);
+        _ = await service.ComputeAllScoresAsOf(new DateOnly(2024, 3, 31), _ct);
+
+        Assert.Equal(1, reader.Loads);
+        Assert.Equal(new DateOnly(2024, 3, 31), reader.LastScoringDate);
+    }
+
+    [Fact]
+    public async Task Single_WhenACadFilerHasARate_JudgesThePriceChecks() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 49938, "Imperial Oil", "IMO", "NYSE", 5, CadUnit);
+        await SeedPrices("IMO", 60m);
+        var withRate = new ScoringService(_dbm, null, new FakeFxRateReader(new Dictionary<string, decimal> { ["CAD"] = 0.72m }));
+        var withoutRate = new ScoringService(_dbm, null, new FakeFxRateReader([]));
+
+        Result<ScoringResult> converted = await withRate.ComputeScore(1, _ct);
+        Result<ScoringResult> unconverted = await withoutRate.ComputeScore(1, _ct);
+
+        Assert.True(converted.IsSuccess);
+        Assert.True(unconverted.IsSuccess);
+        Assert.True(converted.Value!.ComputableChecks > unconverted.Value!.ComputableChecks);
+    }
+
+    [Fact]
+    public async Task Single_WhenTheRateReadFails_FailsTheRequest() {
+        await SeedTaxonomyConcepts();
+        await SeedCompanyWithScoringData(1, 320193, "Apple Inc", "AAPL", "NASDAQ", 5);
+        var reader = new FakeFxRateReader([], fails: true);
+
+        var service = new ScoringService(_dbm, null, reader);
+        Result<ScoringResult> result = await service.ComputeScore(1, _ct);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("FX", result.ErrorMessage);
+        Assert.Equal(1, reader.Loads);
     }
 
     #endregion

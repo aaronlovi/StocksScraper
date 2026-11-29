@@ -1,10 +1,13 @@
+using InnoAndLogic.Scoring.Data.Fx;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Stocks.Persistence.Database;
 using Stocks.Persistence.Database.Migrations;
 using Stocks.Persistence.Services;
+using Stocks.Persistence.Services.Scoring;
 using Stocks.WebApi.Endpoints;
 using Stocks.WebApi.Services;
 
@@ -17,9 +20,14 @@ public class Program {
         _ = builder.Services.AddSingleton<PostgresExecutor>();
         _ = builder.Services.AddSingleton<DbMigrations>();
 
-        if (builder.Configuration.GetConnectionString(DbmService.StocksDataConnectionStringName) is not null) {
+        string? connectionString = builder.Configuration.GetConnectionString(DbmService.StocksDataConnectionStringName);
+        if (connectionString is not null) {
             _ = builder.Services.AddSingleton<IDbmService, DbmService>();
             _ = builder.Services.AddSingleton<StatementDataService>();
+            // The shared scoring core's FX rates for the live company score (E6b), on their own data source
+            _ = builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+            _ = builder.Services.AddSingleton<IFxRateReader>(p => new FxRateReader(
+                p.GetRequiredService<NpgsqlDataSource>(), ScoringCoreRunner.EvaluationRules.MaxFxRateLagDays));
             _ = builder.Services.AddSingleton<ScoringService>();
             _ = builder.Services.AddSingleton<MoatScoringService>();
             _ = builder.Services.AddSingleton<InvestmentReturnReportService>();

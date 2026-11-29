@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using InnoAndLogic.Scoring.Data.Fx;
 using InnoAndLogic.Scoring.Rules.Evaluation;
 using Microsoft.Extensions.Logging;
 using Stocks.DataModels;
@@ -17,10 +19,15 @@ namespace Stocks.Persistence.Services;
 public class ScoringService {
     private readonly IDbmService _dbmService;
     private readonly ILogger? _logger;
+    private readonly IFxRateReader? _fxRates;
 
-    public ScoringService(IDbmService dbmService, ILogger? logger = null) {
+    /// <param name="dbmService">The database.</param>
+    /// <param name="logger">Progress and per-company warnings; null = none.</param>
+    /// <param name="fxRates">The shared core's FX rates (E6b); null = scored without rates, so non-USD figures leave the price checks N/A.</param>
+    public ScoringService(IDbmService dbmService, ILogger? logger = null, IFxRateReader? fxRates = null) {
         _dbmService = dbmService;
         _logger = logger;
+        _fxRates = fxRates;
     }
 
     // US-GAAP concept names needed for scoring
@@ -226,10 +233,6 @@ public class ScoringService {
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseIncludingExchangeRateEffect",
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsPeriodIncreaseDecreaseExcludingExchangeRateEffect",
         "CashAndCashEquivalentsPeriodIncreaseDecrease"
-    ];
-    internal static readonly string[] FinancingTotalChain = [
-        "NetCashProvidedByUsedInFinancingActivities",
-        "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations"
     ];
     internal static readonly string[] DividendsChain = [
         "PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "Dividends", "DividendsCommonStockCash"
@@ -471,6 +474,10 @@ public class ScoringService {
         _logger?.LogInformation("Scoring {Count} companies...", dataByCompany.Count);
         DateTime now = DateTime.UtcNow;
         DateOnly scoringDate = asOfDate ?? DateOnly.FromDateTime(now);
+        Result<IFxRateSnapshot?> ratesResult = await LoadRates(scoringDate, ct);
+        if (ratesResult.IsFailure)
+            return Result<IReadOnlyCollection<CompanyScoreDetail>>.Failure(ratesResult);
+        IFxRateSnapshot? rates = ratesResult.Value;
         var results = new List<CompanyScoreDetail>(dataByCompany.Count);
         int scored = 0;
         int failed = 0;
@@ -498,7 +505,7 @@ public class ScoringService {
 
             int? sicCode = sicByCompany.TryGetValue(companyId, out int sic) ? sic : null;
             InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
-                companyId, values, sicCode, pricePerShare, priceDate, sharesOutstanding, scoringDate);
+                companyId, values, sicCode, pricePerShare, priceDate, sharesOutstanding, scoringDate, rates);
             if (core.IsFailure) {
                 failed++;
                 _logger?.LogWarning("Company {CompanyId} not scored ({ErrorCode}): {Error}", companyId, core.ErrorCode, core.ErrorMessage);
@@ -560,9 +567,13 @@ public class ScoringService {
             rawDataByYear[year] = yearData;
 
         long? sharesOutstanding = ResolveSharesOutstanding(grouped.MostRecentSnapshot);
+        DateOnly scoringDate = DateOnly.FromDateTime(DateTime.UtcNow);
+        Result<IFxRateSnapshot?> ratesResult = await LoadRates(scoringDate, ct);
+        if (ratesResult.IsFailure)
+            return Result<ScoringResult>.Failure(ratesResult);
         InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
             companyId, dataResult.Value, sicResult.Value?.SicCode, pricePerShare, priceDate, sharesOutstanding,
-            DateOnly.FromDateTime(DateTime.UtcNow));
+            scoringDate, ratesResult.Value);
         if (core.IsFailure)
             return Result<ScoringResult>.Failure(ErrorCodes.GenericError, $"Scoring failed ({core.ErrorCode}): {core.ErrorMessage}");
 
@@ -582,6 +593,26 @@ public class ScoringService {
 
         return Result<ScoringResult>.Success(result);
     }
+
+    /// <summary>
+    /// The FX rates for one scoring date, in one read (LLD 10.2): every currency the core's fetchers keep against CAD,
+    /// crossed to USD by the snapshot. Null without a reader. A failed read is an error, not a missing rate.
+    /// </summary>
+    private async Task<Result<IFxRateSnapshot?>> LoadRates(DateOnly scoringDate, CancellationToken ct) {
+        if (_fxRates is null)
+            return Result<IFxRateSnapshot?>.Success(null);
+        InnoAndLogic.Scoring.Rules.Common.Result<IFxRateSnapshot> snapshot =
+            await _fxRates.LoadForScoringDate(RateCurrencies, scoringDate, ct);
+        if (snapshot.IsFailure)
+            return Result<IFxRateSnapshot?>.Failure(ErrorCodes.GenericError, $"FX rates for {scoringDate:yyyy-MM-dd} unavailable: {snapshot.ErrorMessage}");
+        _logger?.LogInformation("FX rates loaded for scoring date {ScoringDate} (month-end {Target})",
+            scoringDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            snapshot.Value!.Target.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        return Result<IFxRateSnapshot?>.Success(snapshot.Value);
+    }
+
+    /// <summary>The rate currencies: USD (the price currency) and every other currency fetched (HLD 6.2).</summary>
+    private static readonly IReadOnlyList<string> RateCurrencies = FxRateRefresher.DefaultCurrencies;
 
     /// <summary>Whether any fact comes from a 10-K: without one there is no annual year to score.</summary>
     private static bool HasTenK(IReadOnlyCollection<ScoringConceptValue> values) {
@@ -731,18 +762,6 @@ public class ScoringService {
     }
 
     /// <summary>
-    /// Owner earnings for one year, shared by the value and moat scores:
-    /// NI + total D&amp;A + deferred tax + other non-cash - capex + WC change. Capex is gross,
-    /// so depreciation is added back with the rest of D&amp;A (it does not cancel).
-    /// Null when the year has no net income, or when it has D&amp;A but no capex tag: its capex
-    /// is unknown, not zero, so the year leaves every owner-earnings average. A year with
-    /// neither capex nor D&amp;A keeps capex 0.
-    /// </summary>
-    /// <summary>
-    /// Ids of financial companies (SIC 6000-6499), whose net cash flow uses the financing total
-    /// (E5). Today's SIC applies to as-of scores too (ADR 0014).
-    /// </summary>
-    /// <summary>
     /// The latest close of the first ticker, in SEC rank order, that has any price; null when none
     /// has (H5, the one-company path).
     /// </summary>
@@ -783,28 +802,6 @@ public class ScoringService {
         return selected;
     }
 
-    internal static async Task<Result<HashSet<ulong>>> LoadFinancialCompanyIds(IDbmService dbm, CancellationToken ct) {
-        Result<IReadOnlyCollection<CompanySic>> sicsResult = await dbm.GetCompanySics(ct);
-        if (sicsResult.IsFailure || sicsResult.Value is null)
-            return Result<HashSet<ulong>>.Failure(sicsResult);
-        var ids = new HashSet<ulong>();
-        foreach (CompanySic sic in sicsResult.Value) {
-            if (IndustryClassification.IsFinancial(sic.SicCode))
-                ids.Add(sic.CompanyId);
-        }
-        return Result<HashSet<ulong>>.Success(ids);
-    }
-
-    /// <summary>One company's net cash flow basis from its SIC code (no code = chains).</summary>
-    internal static async Task<Result<NetCashFlowBasis>> LoadNetCashFlowBasis(
-        IDbmService dbm, ulong companyId, CancellationToken ct) {
-        Result<CompanySic?> sicResult = await dbm.GetCompanySic(companyId, ct);
-        if (sicResult.IsFailure)
-            return Result<NetCashFlowBasis>.Failure(sicResult);
-        return Result<NetCashFlowBasis>.Success(
-            IndustryClassification.NetCashFlowBasisFor(sicResult.Value?.SicCode));
-    }
-
     /// <summary>
     /// Sum-over-sum ROE (E6): the ratio in percent (null when no year enters or the sum of
     /// average equity is 0), the sign-rule flag, and each entering year's own percentage.
@@ -816,12 +813,11 @@ public class ScoringService {
     /// ROE numerator for the cash-flow variant: net cash flow plus dividends paid (NCF starts
     /// from the change in cash, so it is after dividends). Null when the year has no cash change.
     /// </summary>
-    internal static decimal? ComputeYearRoeCfNumerator(IReadOnlyDictionary<string, decimal> yearData,
-        NetCashFlowBasis basis = NetCashFlowBasis.Chains) {
+    internal static decimal? ComputeYearRoeCfNumerator(IReadOnlyDictionary<string, decimal> yearData) {
         decimal? grossCashFlow = ResolveField(yearData, CashChangeChain, null);
         if (!grossCashFlow.HasValue)
             return null;
-        return ComputeYearNetCashFlow(yearData, grossCashFlow.Value, basis)
+        return ComputeYearNetCashFlow(yearData, grossCashFlow.Value)
             + ResolveField(yearData, DividendsChain, 0m)!.Value;
     }
 
@@ -889,6 +885,14 @@ public class ScoringService {
         return new SumOverSumRoe(roe, hasNonPositiveEquityYear, yearlyPct);
     }
 
+    /// <summary>
+    /// Owner earnings for one year, shared by the value and moat scores:
+    /// NI + total D&amp;A + deferred tax + other non-cash - capex + WC change. Capex is gross,
+    /// so depreciation is added back with the rest of D&amp;A (it does not cancel).
+    /// Null when the year has no net income, or when it has D&amp;A but no capex tag: its capex
+    /// is unknown, not zero, so the year leaves every owner-earnings average. A year with
+    /// neither capex nor D&amp;A keeps capex 0.
+    /// </summary>
     internal static decimal? ComputeYearOwnerEarnings(
         IReadOnlyDictionary<string, decimal> yearData,
         IReadOnlyDictionary<string, TaxonomyBalanceTypes> balanceTypes) {
@@ -1118,17 +1122,7 @@ public class ScoringService {
     /// Net cash flow for one year: the change in cash minus net debt, stock and preferred
     /// issuance. Shared by the value score and the moat ROE (CF).
     /// </summary>
-    internal static decimal ComputeYearNetCashFlow(IReadOnlyDictionary<string, decimal> yearData, decimal grossCashFlow,
-        NetCashFlowBasis basis = NetCashFlowBasis.Chains) {
-        // Financials (E5): the financing total also holds deposit and other funding flows that
-        // the chains miss. It includes dividends paid as an outflow; adding them back keeps NCF
-        // after dividends, as on the chain basis. Without the total, the chains apply.
-        if (basis == NetCashFlowBasis.FinancingTotal) {
-            decimal? financingTotal = ResolveField(yearData, FinancingTotalChain, null);
-            if (financingTotal.HasValue)
-                return grossCashFlow - (financingTotal.Value + ResolveField(yearData, DividendsChain, 0m)!.Value);
-        }
-
+    internal static decimal ComputeYearNetCashFlow(IReadOnlyDictionary<string, decimal> yearData, decimal grossCashFlow) {
         decimal netDebtIssuance = ResolveNetDebtIssuance(yearData);
 
         decimal stockProceeds = ResolveStockProceeds(yearData);
@@ -1365,8 +1359,7 @@ public class ScoringService {
         decimal? oldestRetainedEarnings,
         decimal? pricePerShare,
         long? sharesOutstanding,
-        IReadOnlyDictionary<string, TaxonomyBalanceTypes>? balanceTypes = null,
-        NetCashFlowBasis ncfBasis = NetCashFlowBasis.Chains) {
+        IReadOnlyDictionary<string, TaxonomyBalanceTypes>? balanceTypes = null) {
 
         if (annualDataByYear.Count == 0)
             return new DerivedMetrics(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -1422,7 +1415,7 @@ public class ScoringService {
             decimal? grossCashFlow = ResolveField(yearData, CashChangeChain, null);
             if (grossCashFlow.HasValue) {
                 hasAnyCashFlow = true;
-                decimal netCashFlow = ComputeYearNetCashFlow(yearData, grossCashFlow.Value, ncfBasis);
+                decimal netCashFlow = ComputeYearNetCashFlow(yearData, grossCashFlow.Value);
                 totalNetCashFlow += netCashFlow;
                 yearsWithNCF++;
             }
@@ -1464,7 +1457,7 @@ public class ScoringService {
 
         // ROE: sum of numerators over sum of average equity (E6)
         IReadOnlyDictionary<string, TaxonomyBalanceTypes> types = balanceTypes ?? EmptyBalanceTypes;
-        SumOverSumRoe roeCf = ComputeSumOverSumRoe(annualDataByYear, yearData => ComputeYearRoeCfNumerator(yearData, ncfBasis));
+        SumOverSumRoe roeCf = ComputeSumOverSumRoe(annualDataByYear, ComputeYearRoeCfNumerator);
         SumOverSumRoe roeOe = ComputeSumOverSumRoe(annualDataByYear, yearData => ComputeYearOwnerEarnings(yearData, types));
         decimal? averageRoeCF = roeCf.Value;
         decimal? averageRoeOE = roeOe.Value;

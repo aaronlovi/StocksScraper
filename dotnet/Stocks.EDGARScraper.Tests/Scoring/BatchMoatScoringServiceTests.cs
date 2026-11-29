@@ -218,7 +218,7 @@ public class BatchMoatScoringServiceTests {
         }
     }
 
-    #region Financing-total net cash flow for financials (E5) tests
+    #region Financials on the chain net cash flow (E5 retired, E6b) tests
 
     private const int FINANCING_CONCEPT_ID = 21;
 
@@ -243,14 +243,12 @@ public class BatchMoatScoringServiceTests {
         await _dbm.BulkInsertDataPoints(dataPoints, _ct);
     }
 
-    // Chains: NCF = 120M + 50M buybacks = 170M; ROE CF = (170 + 25) / 600 per year.
-    // Financing total +25M (deposits +100, buybacks -50, dividends -25): NCF = 120 - (25 + 25)
-    // = 70M; ROE CF = (70 + 25) / 600.
-    private static readonly decimal BankRoeCf = 100m * (95_000_000m * 8) / (600_000_000m * 8);
-    private static readonly decimal MakerRoeCf = 100m * (195_000_000m * 8) / (600_000_000m * 8);
+    // Chains: NCF = 120M + 50M buybacks = 170M; ROE CF = (170 + 25) / 600 per year. The financing
+    // total (+25M) no longer enters a bank's NCF (E5 retired, E6b), so bank and maker match.
+    private static readonly decimal ChainRoeCf = 100m * (195_000_000m * 8) / (600_000_000m * 8);
 
     [Fact]
-    public async Task E5_Moat_Batch_FinancialUsesFinancingTotal_OthersUseChains() {
+    public async Task Moat_Batch_WhenABankHasAFinancingTotal_KeepsTheChainNcf() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithMoatData(1, 111, "Bank", "BANK", "NYSE", 8);
         await SeedCompanyWithMoatData(2, 222, "Maker", "MAKE", "NYSE", 8);
@@ -267,12 +265,12 @@ public class BatchMoatScoringServiceTests {
         var byId = new Dictionary<ulong, CompanyMoatScoreSummary>();
         foreach (CompanyMoatScoreSummary s in result.Value!)
             byId[s.CompanyId] = s;
-        Assert.Equal(BankRoeCf, byId[1].AverageRoeCF);
-        Assert.Equal(MakerRoeCf, byId[2].AverageRoeCF);
+        Assert.Equal(ChainRoeCf, byId[1].AverageRoeCF);
+        Assert.Equal(ChainRoeCf, byId[2].AverageRoeCF);
     }
 
     [Fact]
-    public async Task E5_Moat_Single_FinancialUsesFinancingTotal() {
+    public async Task Moat_Single_WhenABankHasAFinancingTotal_KeepsTheChainNcf() {
         await SeedTaxonomyConcepts();
         await SeedCompanyWithMoatData(1, 111, "Bank", "BANK", "NYSE", 8);
         await SeedFinancingConcept();
@@ -283,7 +281,7 @@ public class BatchMoatScoringServiceTests {
         Result<MoatScoringResult> result = await service.ComputeScore(1, _ct);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(BankRoeCf, result.Value!.Metrics.AverageRoeCF);
+        Assert.Equal(ChainRoeCf, result.Value!.Metrics.AverageRoeCF);
     }
 
     #endregion

@@ -1,24 +1,10 @@
 namespace Stocks.DataModels.Scoring;
 
 /// <summary>
-/// The SIC range behind the moat's financing-total net cash flow (E5), until E6b retires it. Since E6a the
-/// reports' financials flag and filter follow <see cref="FinancialGroupMap"/> instead.
-/// Classifies companies by SEC SIC code. Financial = SIC 6000-6499: banks and savings
-/// institutions, non-bank lenders, brokers and dealers, insurance carriers and agents
-/// (docs/sic-financials-flag/requirements.md, section 4.2). REITs (6798), real estate
-/// (65xx) and blank checks (6770) are not financials. Only <see cref="NetCashFlowBasisFor"/> still reads it.
+/// SEC Standard Industrial Classification helpers. Which SIC codes are financial, and on which scorecard, is
+/// <see cref="FinancialGroupMap"/>'s (E5b, E6a); the old 6000-6499 range and E5's financing-total NCF are retired (E6b).
 /// </summary>
 public static class IndustryClassification {
-    public const int FinancialSicMin = 6000;
-    public const int FinancialSicMax = 6499;
-
-    public static bool IsFinancial(int? sicCode) =>
-        sicCode is int sic && sic >= FinancialSicMin && sic <= FinancialSicMax;
-
-    /// <summary>Net cash flow basis for a company: the financing total for financials, else the chains.</summary>
-    public static NetCashFlowBasis NetCashFlowBasisFor(int? sicCode) =>
-        IsFinancial(sicCode) ? NetCashFlowBasis.FinancingTotal : NetCashFlowBasis.Chains;
-
     /// <summary>Parses a SIC string of 1-4 digits (surrounding spaces allowed); anything else is null.</summary>
     public static int? ParseSic(string? raw) {
         if (raw is null)

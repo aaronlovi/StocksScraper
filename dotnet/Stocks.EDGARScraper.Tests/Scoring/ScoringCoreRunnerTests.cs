@@ -35,8 +35,23 @@ public class ScoringCoreRunnerTests {
         return values;
     }
 
-    private static CoreScore Score(List<ScoringConceptValue> values, int? sic = 3711, decimal? price = 12m) {
-        CoreResult result = ScoringCoreRunner.Score(1, values, sic, price, ScoringDate, 100_000_000, ScoringDate);
+    /// <summary>Fixed rates into USD, as the reader's snapshot for one scoring date.</summary>
+    private sealed class FixedRates(Dictionary<string, InnoAndLogic.Scoring.Rules.Input.FxConversion> toUsd) : InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot {
+        public DateOnly Target => new(2026, 10, 31);
+
+        public List<string> Asked { get; } = [];
+
+        public InnoAndLogic.Scoring.Rules.Input.FxConversion? Get(string from, string to) {
+            Asked.Add(from + "->" + to);
+            return to == "USD" && toUsd.TryGetValue(from, out var rate) ? rate : null;
+        }
+    }
+
+    private static readonly InnoAndLogic.Scoring.Rules.Input.FxConversion CadRate = new(0.72m, new DateOnly(2026, 10, 30), "boc");
+
+    private static CoreScore Score(List<ScoringConceptValue> values, int? sic = 3711, decimal? price = 12m,
+        InnoAndLogic.Scoring.Data.Fx.IFxRateSnapshot? rates = null) {
+        CoreResult result = ScoringCoreRunner.Score(1, values, sic, price, ScoringDate, 100_000_000, ScoringDate, rates);
         Assert.True(result.IsSuccess, result.ErrorMessage);
         return result.Value!;
     }
@@ -64,12 +79,45 @@ public class ScoringCoreRunnerTests {
     }
 
     [Fact]
-    public void Score_WhenTheFiguresAreInCad_FlagsTheMissingRateUntilE6b() {
+    public void Score_WhenTheFiguresAreInCadAndThereAreNoRates_FlagsTheMissingRate() {
         CoreScore score = Score(HealthyCompany("cad"));
 
         Assert.Equal("CAD", score.Build.Input.ReportingCurrency);
         Assert.True(score.Score.FxMissing);
         Assert.Null(score.Score.ReportingToPriceUsed);
+    }
+
+    [Fact]
+    public void Score_WhenTheSnapshotHasTheRate_ConvertsTheCadFigures() {
+        var rates = new FixedRates(new() { ["CAD"] = CadRate });
+
+        CoreScore score = Score(HealthyCompany("cad"), rates: rates);
+
+        Assert.False(score.Score.FxMissing);
+        Assert.Equal(CadRate, score.Score.ReportingToPriceUsed);
+        Assert.Equal("USD", score.Score.DisplayCurrency);
+        Assert.Equal(["CAD->USD"], rates.Asked);
+        CompanyScoreSummary summary = ScoreMapping.ToSummary(1, "1", null, null, null, 12m, ScoringDate, 100_000_000, DateTime.UtcNow, score);
+        Assert.Equal(0.72m, summary.Shared!.FxRate);
+        Assert.Equal(new DateOnly(2026, 10, 30), summary.Shared.FxRateDate);
+        Assert.Equal("boc", summary.Shared.FxRateSource);
+    }
+
+    [Fact]
+    public void Score_WhenTheFiguresAreInUsd_AsksForNoRate() {
+        var rates = new FixedRates(new() { ["CAD"] = CadRate });
+
+        CoreScore score = Score(HealthyCompany(), rates: rates);
+
+        Assert.Empty(rates.Asked);
+        Assert.False(score.Score.FxMissing);
+    }
+
+    [Fact]
+    public void Score_WhenTheSnapshotLacksTheCurrency_FlagsFxMissing() {
+        CoreScore score = Score(HealthyCompany("cad"), rates: new FixedRates([]));
+
+        Assert.True(score.Score.FxMissing);
     }
 
     [Fact]

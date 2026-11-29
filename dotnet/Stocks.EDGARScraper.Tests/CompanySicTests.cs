@@ -12,25 +12,7 @@ public class CompanySicTests {
     private readonly DbmInMemoryService _dbm = new();
     private readonly CancellationToken _ct = CancellationToken.None;
 
-    [Theory]
-    [InlineData(6000, true)]   // depository institutions, low end
-    [InlineData(6021, true)]   // national commercial banks
-    [InlineData(6162, true)]   // mortgage bankers
-    [InlineData(6211, true)]   // security brokers
-    [InlineData(6331, true)]   // fire, marine and casualty insurance
-    [InlineData(6411, true)]   // insurance agents
-    [InlineData(6499, true)]   // high end
-    [InlineData(3571, false)]  // electronic computers
-    [InlineData(5999, false)]
-    [InlineData(6500, false)]  // real estate
-    [InlineData(6770, false)]  // blank checks
-    [InlineData(6798, false)]  // REITs
-    public void IsFinancial_FollowsTheSicRange(int sic, bool expected) =>
-        Assert.Equal(expected, IndustryClassification.IsFinancial(sic));
-
-    [Fact]
-    public void IsFinancial_NullIsNotFinancial() =>
-        Assert.False(IndustryClassification.IsFinancial(null));
+    // Which SIC codes are financial is FinancialGroupMap's (FinancialGroupMapTests); the 6000-6499 range is retired (E6b).
 
     [Theory]
     [InlineData("3571", 3571)]

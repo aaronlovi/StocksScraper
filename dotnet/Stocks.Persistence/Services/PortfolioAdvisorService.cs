@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Stocks.DataModels;
@@ -8,20 +7,23 @@ using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
 using Stocks.Shared;
 using Stocks.Shared.Models;
+using CheckOutcome = InnoAndLogic.Scoring.Rules.Common.CheckOutcome;
+using DecodedScore = InnoAndLogic.Scoring.Rules.Evaluation.DecodedScore;
+using DecodeResult = InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Rules.Evaluation.DecodedScore>;
+using ScoreEncoding = InnoAndLogic.Scoring.Rules.Evaluation.ScoreEncoding;
 
 namespace Stocks.Persistence.Services;
 
 /// <summary>
-/// Turns a list of held tickers into buy/sell/hold recommendations against the Graham
-/// 15-point scores. "Now" is the live company_scores table (rebuilt by
+/// Turns a list of held tickers into buy/sell/hold recommendations against the stored value
+/// scores: buy or hold only when every check passes (all 16 on the shared core's scorecards,
+/// Q-19; all 15 on a legacy row). "Now" is the live company_scores table (rebuilt by
 /// --compute-all-scores after a data refresh); the baseline for "what changed and why"
-/// is the most recent stored snapshot. Reasons list the specific checks that flipped,
-/// read from the stored check results (re-derived from the metric columns only for rows
-/// written before those were stored), and each change is attributed to a new filing or
-/// a pure price move.
+/// is the most recent stored snapshot. Reasons list the checks that flipped, read from the
+/// stored check results with the core's decoder (a scorecard change is named instead, as its
+/// checks don't compare), and each change is attributed to a new filing or a pure price move.
 /// </summary>
 public sealed class PortfolioAdvisorService {
-    private const int PerfectScore = 15;
     private const string TriggerFiling = "filing";
     private const string TriggerPrice = "price";
 
@@ -93,23 +95,29 @@ public sealed class PortfolioAdvisorService {
             if (IsPerfect(current)) {
                 var reasons = new List<string>();
                 if (baseline is not null && !IsPerfect(baseline)) {
-                    reasons.Add($"Recovered to 15/15 since {baselineDate} (was {baseline.OverallScore}/{baseline.ComputableChecks}).");
-                    reasons.AddRange(DescribeFlippedChecks(baseline, current));
+                    reasons.Add($"Recovered to {PerfectText(current)} since {baselineDate} (was {ScoreText(baseline)}).");
+                    reasons.AddRange(DescribeChanges(baseline, current));
+                } else if (baseline is not null) {
+                    reasons.Add($"Still passing every check: {PerfectText(current)} (was {PerfectText(baseline)} as of {baselineDate}).");
+                    reasons.AddRange(DescribeChanges(baseline, current));
                 } else {
-                    reasons.Add(baseline is not null
-                        ? $"Still 15/15 (unchanged since {baselineDate})."
-                        : "Currently 15/15.");
+                    reasons.Add($"Currently {PerfectText(current)}.");
                 }
                 holds.Add(MakeRecommendation(ticker, current, "hold", ResolveTrigger(baseline, current), reasons));
             } else {
                 var reasons = new List<string>();
                 if (baseline is not null && IsPerfect(baseline))
-                    reasons.Add($"Dropped from 15/15 (as of {baselineDate}) to {current.OverallScore}/{current.ComputableChecks}.");
+                    reasons.Add($"Dropped from {PerfectText(baseline)} (as of {baselineDate}) to {ScoreText(current)}.");
                 else if (baseline is not null)
-                    reasons.Add($"Scores {current.OverallScore}/{current.ComputableChecks} (was {baseline.OverallScore}/{baseline.ComputableChecks} as of {baselineDate}).");
+                    reasons.Add($"Scores {ScoreText(current)} (was {ScoreText(baseline)} as of {baselineDate}).");
                 else
-                    reasons.Add($"Scores {current.OverallScore}/{current.ComputableChecks}.");
+                    reasons.Add($"Scores {ScoreText(current)}.");
 
+                if (baseline is not null) {
+                    string? scorecardChange = DescribeScorecardChange(baseline, current);
+                    if (scorecardChange is not null)
+                        reasons.Add(scorecardChange);
+                }
                 List<string> flipped = baseline is not null ? DescribeFlippedChecks(baseline, current) : [];
                 if (flipped.Count > 0)
                     reasons.AddRange(flipped);
@@ -120,7 +128,7 @@ public sealed class PortfolioAdvisorService {
             }
         }
 
-        // Buy candidates: every current 15/15 company not already in the portfolio
+        // Buy candidates: every current company passing every check, not already in the portfolio
         var buyRows = new List<CompanyScoreSummary>();
         foreach (CompanyScoreSummary s in scoresResult.Value.Items) {
             if (!IsPerfect(s) || s.Ticker is null || seen.Contains(s.Ticker))
@@ -133,12 +141,13 @@ public sealed class PortfolioAdvisorService {
             CompanyScoreSummary? baseline = baselineByCompany.TryGetValue(current.CompanyId, out CompanyScoreSummary? b) ? b : null;
             var reasons = new List<string>();
             if (baseline is null) {
-                reasons.Add("Scores 15/15. Not present in the baseline snapshot (new to the scored universe).");
+                reasons.Add($"Scores {PerfectText(current)}. Not present in the baseline snapshot (new to the scored universe).");
             } else if (IsPerfect(baseline)) {
-                reasons.Add($"Already 15/15 at the {baselineDate} baseline — an established qualifier, not a fresh signal.");
+                reasons.Add($"Already {PerfectText(baseline)} at the {baselineDate} baseline — an established qualifier, not a fresh signal.");
+                reasons.AddRange(DescribeChanges(baseline, current));
             } else {
-                reasons.Add($"Newly qualified: was {baseline.OverallScore}/{baseline.ComputableChecks} as of {baselineDate}.");
-                reasons.AddRange(DescribeFlippedChecks(baseline, current));
+                reasons.Add($"Newly qualified: was {ScoreText(baseline)} as of {baselineDate}.");
+                reasons.AddRange(DescribeChanges(baseline, current));
             }
             buys.Add(MakeRecommendation(current.Ticker!, current, "buy", ResolveTrigger(baseline, current), reasons));
         }
@@ -150,92 +159,113 @@ public sealed class PortfolioAdvisorService {
             scoresComputedAt, baselineDate, sells, buys, holds, unknowns));
     }
 
-    private static bool IsPerfect(CompanyScoreSummary s) =>
-        s.OverallScore == PerfectScore && s.ComputableChecks == PerfectScore;
+    /// <summary>The row's stored check string, decoded by the core; null when missing or unreadable.</summary>
+    private static DecodedScore? Decode(CompanyScoreSummary s) {
+        DecodeResult decoded = ScoreEncoding.Decode(s.CheckResults);
+        return decoded.IsSuccess ? decoded.Value : null;
+    }
+
+    /// <summary>
+    /// Buy or hold: every check passes, 16 on the core's scorecards (Q-19) and 15 on a legacy row.
+    /// A row without stored checks (before V021) uses its counts on the legacy 15.
+    /// </summary>
+    private static bool IsPerfect(CompanyScoreSummary s) {
+        DecodedScore? checks = Decode(s);
+        if (checks is null)
+            return s.OverallScore == ScoreEncoding.LegacyCheckCount && s.ComputableChecks == ScoreEncoding.LegacyCheckCount;
+        foreach (CheckOutcome outcome in checks.Outcomes) {
+            if (outcome != CheckOutcome.Pass)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>A perfect score on the row's own scorecard, such as "16/16".</summary>
+    private static string PerfectText(CompanyScoreSummary s) {
+        int checkCount = Decode(s)?.Outcomes.Count ?? ScoreEncoding.LegacyCheckCount;
+        return $"{checkCount}/{checkCount}";
+    }
+
+    private static string ScoreText(CompanyScoreSummary s) => $"{s.OverallScore}/{s.ComputableChecks}";
 
     private static PortfolioRecommendation MakeRecommendation(
         string ticker, CompanyScoreSummary s, string action, string? trigger, List<string> reasons) =>
         new(ticker.ToUpperInvariant(), s.CompanyId, s.Cik, s.CompanyName, action,
             s.OverallScore, s.ComputableChecks, s.PricePerShare, s.PriceDate, trigger, reasons);
 
+    /// <summary>Both rows decode on the same scorecard and form, so their checks compare number by number.</summary>
+    private static bool AreComparable(DecodedScore before, DecodedScore after) =>
+        before.Scorecard == after.Scorecard && before.IsLegacy == after.IsLegacy;
+
+    private static string DescribeScorecard(DecodedScore checks) =>
+        checks.IsLegacy
+            ? $"the legacy {ScoreEncoding.LegacyCheckCount} checks"
+            : $"the {ScoreEncoding.CheckCount}-check {checks.Scorecard.ToString().ToLowerInvariant()} scorecard";
+
     /// <summary>
-    /// Rebuilds the 15 checks from a stored score row's metric columns. Used for the check
-    /// names and the displayed values, and for the results only when the row predates the
-    /// stored check results. The oldest retained-earnings value is not stored, so check 13
-    /// has no value here and evaluates as unavailable.
+    /// A check named by scorecard and number ("Bank check 7"; a legacy row's "Check 13"). Names come
+    /// with the core's check catalog (plan 8.14).
     /// </summary>
-    private static IReadOnlyList<ScoringCheck> BuildChecks(CompanyScoreSummary s) {
-        var metrics = new DerivedMetrics(
-            s.BookValue, s.MarketCap, s.DebtToEquityRatio, s.PriceToBookRatio, s.DebtToBookRatio,
-            s.AdjustedRetainedEarnings, null, s.AverageNetCashFlow, s.AverageOwnerEarnings,
-            s.AverageRoeCF, s.AverageRoeOE, s.EstimatedReturnCF, s.EstimatedReturnOE,
-            s.CurrentDividendsPaid);
-        return ScoringService.EvaluateChecks(metrics, s.YearsOfData);
+    private static string CheckLabel(DecodedScore checks, int number) =>
+        checks.IsLegacy ? $"Check {number}" : $"{checks.Scorecard} check {number}";
+
+    /// <summary>The scorecard change between the rows, or null when both decode alike or either has no stored checks.</summary>
+    private static string? DescribeScorecardChange(CompanyScoreSummary baseline, CompanyScoreSummary current) {
+        DecodedScore? before = Decode(baseline);
+        DecodedScore? after = Decode(current);
+        if (before is null || after is null || AreComparable(before, after))
+            return null;
+        return $"The scorecard changed from {DescribeScorecard(before)} to {DescribeScorecard(after)}; checks are not compared.";
     }
 
-    private const int RetainedEarningsTrendCheckNumber = 13;
-
-    /// <summary>The check's result: the stored one when present, else the re-derived one.</summary>
-    private static ScoringCheckResult ResultOf(ScoringCheck check, IReadOnlyList<ScoringCheckResult>? stored) =>
-        stored is not null ? stored[check.CheckNumber - 1] : check.Result;
-
+    /// <summary>Each check whose outcome differs; empty unless both rows decode on the same scorecard.</summary>
     private static List<string> DescribeFlippedChecks(CompanyScoreSummary baseline, CompanyScoreSummary current) {
-        IReadOnlyList<ScoringCheck> before = BuildChecks(baseline);
-        IReadOnlyList<ScoringCheck> after = BuildChecks(current);
-        IReadOnlyList<ScoringCheckResult>? storedBefore = ScoringCheckResults.Decode(baseline.CheckResults);
-        IReadOnlyList<ScoringCheckResult>? storedAfter = ScoringCheckResults.Decode(current.CheckResults);
-        bool useStored = storedBefore is not null && storedAfter is not null;
-        if (!useStored) {
-            storedBefore = null;
-            storedAfter = null;
-        }
-
-        var beforeByNumber = new Dictionary<int, ScoringCheck>();
-        foreach (ScoringCheck check in before)
-            beforeByNumber[check.CheckNumber] = check;
-
         var reasons = new List<string>();
-        foreach (ScoringCheck currentCheck in after) {
-            bool isTrendCheck = currentCheck.CheckNumber == RetainedEarningsTrendCheckNumber;
-            if (isTrendCheck && !useStored)
-                continue; // not reconstructible from stored metric columns
-            if (!beforeByNumber.TryGetValue(currentCheck.CheckNumber, out ScoringCheck? baselineCheck))
-                continue;
-            ScoringCheckResult beforeResult = ResultOf(baselineCheck, storedBefore);
-            ScoringCheckResult afterResult = ResultOf(currentCheck, storedAfter);
-            if (beforeResult == afterResult)
-                continue;
+        DecodedScore? before = Decode(baseline);
+        DecodedScore? after = Decode(current);
+        if (before is null || after is null || !AreComparable(before, after))
+            return reasons;
 
-            string direction = afterResult switch {
-                ScoringCheckResult.Pass => "now PASSES",
-                ScoringCheckResult.Fail => "now FAILS",
+        for (int i = 0; i < after.Outcomes.Count; i++) {
+            CheckOutcome afterOutcome = after.Outcomes[i];
+            if (before.Outcomes[i] == afterOutcome)
+                continue;
+            string direction = afterOutcome switch {
+                CheckOutcome.Pass => "now PASSES",
+                CheckOutcome.Fail => "now FAILS",
                 _ => "is no longer computable",
             };
-            reasons.Add(isTrendCheck
-                ? $"{currentCheck.Name} ({currentCheck.Threshold}) {direction}."
-                : $"{currentCheck.Name} ({currentCheck.Threshold}) {direction}: "
-                    + $"{FormatValue(baselineCheck.ComputedValue)} → {FormatValue(currentCheck.ComputedValue)}.");
+            reasons.Add($"{CheckLabel(after, i + 1)} {direction}.");
         }
-
-        // Without stored results the overall score includes the trend check we cannot diff
-        if (!useStored && reasons.Count == 0 && baseline.OverallScore != current.OverallScore)
-            reasons.Add("Retained Earnings Increased (check 13) changed — compare the company's scoring page for detail.");
-
         return reasons;
     }
 
-    private static List<string> DescribeFailingChecks(CompanyScoreSummary current) {
-        IReadOnlyList<ScoringCheckResult>? stored = ScoringCheckResults.Decode(current.CheckResults);
+    /// <summary>The scorecard change, if any, then the flipped checks.</summary>
+    private static List<string> DescribeChanges(CompanyScoreSummary baseline, CompanyScoreSummary current) {
         var reasons = new List<string>();
-        foreach (ScoringCheck check in BuildChecks(current)) {
-            if (ResultOf(check, stored) != ScoringCheckResult.Fail)
-                continue;
-            reasons.Add(check.CheckNumber == RetainedEarningsTrendCheckNumber
-                ? $"{check.Name} ({check.Threshold}) FAILS."
-                : $"{check.Name} ({check.Threshold}) FAILS: {FormatValue(check.ComputedValue)}.");
+        string? scorecardChange = DescribeScorecardChange(baseline, current);
+        if (scorecardChange is not null)
+            reasons.Add(scorecardChange);
+        reasons.AddRange(DescribeFlippedChecks(baseline, current));
+        return reasons;
+    }
+
+    /// <summary>The checks failing now, then those that can't be computed.</summary>
+    private static List<string> DescribeFailingChecks(CompanyScoreSummary current) {
+        var reasons = new List<string>();
+        DecodedScore? checks = Decode(current);
+        if (checks is null) {
+            reasons.Add("Check results are not stored for this score; see the company's scoring page.");
+            return reasons;
         }
-        if (reasons.Count == 0)
-            reasons.Add("Failing check detail not reconstructible from stored metrics — see the company's scoring page.");
+        var notComputable = new List<string>();
+        for (int i = 0; i < checks.Outcomes.Count; i++) {
+            if (checks.Outcomes[i] == CheckOutcome.Fail)
+                reasons.Add($"{CheckLabel(checks, i + 1)} FAILS.");
+            else if (checks.Outcomes[i] == CheckOutcome.NotAvailable)
+                notComputable.Add($"{CheckLabel(checks, i + 1)} can't be computed.");
+        }
+        reasons.AddRange(notComputable);
         return reasons;
     }
 
@@ -254,16 +284,5 @@ public sealed class PortfolioAdvisorService {
             && baseline.SharesOutstanding == current.SharesOutstanding;
 
         return unchanged ? TriggerPrice : TriggerFiling;
-    }
-
-    private static string FormatValue(decimal? value) {
-        if (!value.HasValue)
-            return "n/a";
-        decimal abs = Math.Abs(value.Value);
-        if (abs >= 1_000_000_000m)
-            return (value.Value / 1_000_000_000m).ToString("0.##", CultureInfo.InvariantCulture) + "B";
-        if (abs >= 1_000_000m)
-            return (value.Value / 1_000_000m).ToString("0.##", CultureInfo.InvariantCulture) + "M";
-        return value.Value.ToString("0.###", CultureInfo.InvariantCulture);
     }
 }

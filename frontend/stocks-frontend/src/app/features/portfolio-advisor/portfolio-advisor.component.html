@@ -1,8 +1,8 @@
 <h2>Portfolio Advisor</h2>
 <p class="page-subtitle">
   Paste your current holdings (one ticker per line — extra text after the symbol and
-  <code>#</code>-comment lines are ignored). Recommendations use the Graham 15-point scores:
-  sell what no longer scores 15/15, buy what newly does, with the specific checks that flipped
+  <code>#</code>-comment lines are ignored). Recommendations use the stored value scores (16 checks; 15 on rows from before the rebuild):
+  sell what no longer passes every check, buy what newly does, with the specific checks that flipped
   and whether a filing or a price move drove the change.
 </p>
 
@@ -24,7 +24,7 @@
 
   <h3 class="group-heading sell-heading">Sell ({{ rpt.sells.length }})</h3>
   @if (rpt.sells.length === 0) {
-    <p class="no-results">Nothing to sell — every holding still scores 15/15.</p>
+    <p class="no-results">Nothing to sell — every holding still passes every check.</p>
   } @else {
     <table>
       <thead>
@@ -52,7 +52,7 @@
 
   <h3 class="group-heading buy-heading">Buy ({{ rpt.buys.length }})</h3>
   @if (rpt.buys.length === 0) {
-    <p class="no-results">No 15/15 companies outside your portfolio right now.</p>
+    <p class="no-results">No companies passing every check outside your portfolio right now.</p>
   } @else {
     <table>
       <thead>
@@ -80,7 +80,7 @@
 
   <h3 class="group-heading">Hold ({{ rpt.holds.length }})</h3>
   @if (rpt.holds.length === 0) {
-    <p class="no-results">None of your holdings currently score 15/15.</p>
+    <p class="no-results">None of your holdings currently pass every check.</p>
   } @else {
     <table>
       <thead>

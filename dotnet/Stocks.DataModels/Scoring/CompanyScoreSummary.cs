@@ -3,9 +3,9 @@ using System;
 namespace Stocks.DataModels.Scoring;
 
 /// <summary>
-/// A company's stored value score row. <see cref="CheckResults"/> holds the 15 check
-/// results encoded by <see cref="ScoringCheckResults"/>; null for rows written before
-/// they were stored. <see cref="Shared"/> holds the shared scoring core's extra fields (V025); null for today's
+/// A company's stored value score row. <see cref="CheckResults"/> holds the check results
+/// in the core's <see cref="InnoAndLogic.Scoring.Rules.Evaluation.ScoreEncoding"/> (17 letters,
+/// or the legacy 15 from before the core); null for rows written before they were stored. <see cref="Shared"/> holds the shared scoring core's extra fields (V025); null for today's
 /// scoring, written as nulls.
 /// </summary>
 public record CompanyScoreSummary(

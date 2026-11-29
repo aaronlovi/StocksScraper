@@ -24,164 +24,239 @@ public class PortfolioAdvisorTests {
             estimatedReturnCf, null,
             price, Baseline, null, null, null, null, DateTime.UtcNow, checkResults);
 
-    private const string AllPass = "PPPPPPPPPPPPPPP";
+    // The shared core's 17 letters: the scorecard, then checks 1..16
+    private const string OrdinaryAllPass = "OPPPPPPPPPPPPPPPP";
+    private const string LegacyAllPass = "PPPPPPPPPPPPPPP";
+
+    /// <summary>A 17-letter string on <paramref name="scorecard"/> with every check passing except the given ones.</summary>
+    private static string Checks(char scorecard, int failing = 0, int notAvailable = 0) {
+        var letters = new char[17];
+        letters[0] = scorecard;
+        for (int i = 1; i <= 16; i++)
+            letters[i] = i == failing ? 'F' : i == notAvailable ? 'N' : 'P';
+        return new string(letters);
+    }
 
     private async Task SeedScenario() {
         // Current live scores
         _ = await _dbm.BulkInsertCompanyScores([
-            MakeScore(1, "111", "Hold Co", "HLD", 15, 15, 100m, 500_000_000m),
-            // Dropped from 15 to 14: est return rose above 40% with unchanged fundamentals
-            MakeScore(2, "222", "Sell Co", "SEL", 14, 15, 26.76m, 618_000_000m, 40.1m),
-            // A fresh 15/15 not held by the user
-            MakeScore(3, "333", "Buy Co", "BUY", 15, 15, 55m, 300_000_000m, 20m),
+            MakeScore(1, "111", "Hold Co", "HLD", 16, 16, 100m, 500_000_000m, checkResults: OrdinaryAllPass),
+            // Dropped from 16 to 15: check 15 failed with unchanged fundamentals
+            MakeScore(2, "222", "Sell Co", "SEL", 15, 16, 26.76m, 618_000_000m, 40.1m, Checks('O', failing: 15)),
+            // A fresh 16/16 not held by the user
+            MakeScore(3, "333", "Buy Co", "BUY", 16, 16, 55m, 300_000_000m, 20m, OrdinaryAllPass),
         ], _ct);
 
         // Baseline snapshot
         _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
-            MakeScore(1, "111", "Hold Co", "HLD", 15, 15, 99m, 500_000_000m),
-            MakeScore(2, "222", "Sell Co", "SEL", 15, 15, 29.14m, 618_000_000m, 36.8m),
-            MakeScore(3, "333", "Buy Co", "BUY", 14, 15, 60m, 300_000_000m, 4.5m),
+            MakeScore(1, "111", "Hold Co", "HLD", 16, 16, 99m, 500_000_000m, checkResults: OrdinaryAllPass),
+            MakeScore(2, "222", "Sell Co", "SEL", 16, 16, 29.14m, 618_000_000m, 36.8m, OrdinaryAllPass),
+            MakeScore(3, "333", "Buy Co", "BUY", 15, 16, 60m, 300_000_000m, 4.5m, Checks('O', failing: 14)),
         ], _ct);
+    }
+
+    private async Task<PortfolioAdvisorReport> Recommend(params string[] tickers) {
+        var service = new PortfolioAdvisorService(_dbm);
+        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(tickers, _ct);
+        Assert.True(result.IsSuccess);
+        return result.Value!;
     }
 
     [Fact]
     public async Task GetRecommendations_ClassifiesHoldSellBuyUnknown() {
         await SeedScenario();
-        var service = new PortfolioAdvisorService(_dbm);
 
-        Result<PortfolioAdvisorReport> result =
-            await service.GetRecommendations(["HLD", "sel", "NOPE"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioAdvisorReport report = await Recommend("HLD", "sel", "NOPE");
 
-        PortfolioAdvisorReport report = result.Value!;
         Assert.Equal(Baseline, report.BaselineSnapshotDate);
-
-        PortfolioRecommendation hold = Assert.Single(report.Holds);
-        Assert.Equal("HLD", hold.Ticker);
-
-        PortfolioRecommendation sell = Assert.Single(report.Sells);
-        Assert.Equal("SEL", sell.Ticker); // lowercase input normalized
-
-        PortfolioRecommendation buy = Assert.Single(report.Buys);
-        Assert.Equal("BUY", buy.Ticker);
-
-        PortfolioRecommendation unknown = Assert.Single(report.Unknowns);
-        Assert.Equal("NOPE", unknown.Ticker);
+        Assert.Equal("HLD", Assert.Single(report.Holds).Ticker);
+        Assert.Equal("SEL", Assert.Single(report.Sells).Ticker); // lowercase input normalized
+        Assert.Equal("BUY", Assert.Single(report.Buys).Ticker);
+        Assert.Equal("NOPE", Assert.Single(report.Unknowns).Ticker);
     }
 
     [Fact]
     public async Task GetRecommendations_SellReasonNamesTheFlippedCheckAndPriceTrigger() {
         await SeedScenario();
-        var service = new PortfolioAdvisorService(_dbm);
 
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["SEL"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioRecommendation sell = Assert.Single((await Recommend("SEL")).Sells);
 
-        PortfolioRecommendation sell = Assert.Single(result.Value!.Sells);
         // Fundamentals identical to baseline -> price-driven
         Assert.Equal("price", sell.Trigger);
-        // Est. Return (CF) crossed the < 40% ceiling: 36.8 -> 40.1
-        Assert.Contains(sell.Reasons, r => r.Contains("Est. Return (CF) Not Too Big") && r.Contains("36.8") && r.Contains("40.1"));
-        Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 15/15"));
+        Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 16/16"));
+        Assert.Contains("Ordinary check 15 now FAILS.", sell.Reasons);
     }
 
     [Fact]
     public async Task GetRecommendations_BuyReasonShowsNewQualificationAndTrigger() {
         await SeedScenario();
-        var service = new PortfolioAdvisorService(_dbm);
 
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["HLD"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioRecommendation buy = Assert.Single((await Recommend("HLD")).Buys);
 
-        PortfolioRecommendation buy = Assert.Single(result.Value!.Buys);
         Assert.Equal("BUY", buy.Ticker);
-        // Est return moved from 4.5 (fail: not > 5%) to 20 (pass) with a price change AND
-        // fundamentals identical -> price trigger; reason names the flipped check
-        Assert.Contains(buy.Reasons, r => r.Contains("Newly qualified"));
-        Assert.Contains(buy.Reasons, r => r.Contains("Est. Return (CF) Big Enough"));
+        Assert.Contains(buy.Reasons, r => r.Contains("Newly qualified") && r.Contains("15/16"));
+        Assert.Contains("Ordinary check 14 now PASSES.", buy.Reasons);
         Assert.Equal("price", buy.Trigger);
     }
 
     [Fact]
     public async Task GetRecommendations_HeldPerfectScorerIsNotAlsoABuy() {
         await SeedScenario();
-        var service = new PortfolioAdvisorService(_dbm);
 
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["HLD", "BUY"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioAdvisorReport report = await Recommend("HLD", "BUY");
 
-        Assert.Empty(result.Value!.Buys);
-        Assert.Equal(2, result.Value!.Holds.Count);
+        Assert.Empty(report.Buys);
+        Assert.Equal(2, report.Holds.Count);
     }
 
     [Fact]
     public async Task GetRecommendations_WorksWithoutBaselineSnapshot() {
         _ = await _dbm.BulkInsertCompanyScores([
-            MakeScore(1, "111", "Hold Co", "HLD", 15, 15, 100m, 500_000_000m),
-            MakeScore(2, "222", "Weak Co", "WEA", 12, 15, 10m, 100_000_000m, 3m),
+            MakeScore(1, "111", "Hold Co", "HLD", 16, 16, 100m, 500_000_000m, checkResults: OrdinaryAllPass),
+            MakeScore(2, "222", "Weak Co", "WEA", 15, 16, 10m, 100_000_000m, 3m, Checks('O', failing: 3)),
         ], _ct);
 
-        var service = new PortfolioAdvisorService(_dbm);
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["WEA"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioAdvisorReport report = await Recommend("WEA");
 
-        Assert.Null(result.Value!.BaselineSnapshotDate);
-        PortfolioRecommendation sell = Assert.Single(result.Value!.Sells);
+        Assert.Null(report.BaselineSnapshotDate);
+        PortfolioRecommendation sell = Assert.Single(report.Sells);
         Assert.Null(sell.Trigger);
-        // Without a baseline, reasons fall back to the currently failing checks
-        Assert.Contains(sell.Reasons, r => r.Contains("FAILS"));
+        // Without a baseline, the reasons list the checks failing now
+        Assert.Contains("Ordinary check 3 FAILS.", sell.Reasons);
     }
 
     [Fact]
-    public async Task GetRecommendations_StoredResultsShowFlipThatMetricsCannot() {
-        // Identical metric columns; only the stored check 1 result differs (for example,
-        // negative equity fails D/E, which a rebuild from stored columns cannot see).
+    public async Task GetRecommendations_OneNotAvailableCheck_IsNotABuyOrHold() {
+        // Q-19: all 16 must pass; 15 of 15 computable is not enough
         _ = await _dbm.BulkInsertCompanyScores([
-            MakeScore(1, "111", "Neg Co", "NEG", 14, 15, 10m, 500_000_000m, checkResults: "FPPPPPPPPPPPPPP"),
+            MakeScore(1, "111", "Gap Co", "GAP", 15, 15, 10m, checkResults: Checks('O', notAvailable: 16)),
+            MakeScore(2, "222", "Gap Two", "GTW", 15, 15, 10m, checkResults: Checks('O', notAvailable: 16)),
+        ], _ct);
+
+        PortfolioAdvisorReport report = await Recommend("GAP");
+
+        PortfolioRecommendation sell = Assert.Single(report.Sells);
+        Assert.Contains("Ordinary check 16 can't be computed.", sell.Reasons);
+        Assert.Empty(report.Holds);
+        Assert.Empty(report.Buys);
+    }
+
+    [Fact]
+    public async Task GetRecommendations_WhenAHeldCheckRecoversOrBecomesUncomputable_SaysWhich() {
+        _ = await _dbm.BulkInsertCompanyScores([
+            MakeScore(1, "111", "Back Co", "BCK", 16, 16, 10m, checkResults: OrdinaryAllPass),
+            MakeScore(2, "222", "Gap Co", "GAP", 15, 15, 10m, checkResults: Checks('O', notAvailable: 9)),
         ], _ct);
         _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
-            MakeScore(1, "111", "Neg Co", "NEG", 15, 15, 10m, 500_000_000m, checkResults: AllPass),
+            MakeScore(1, "111", "Back Co", "BCK", 15, 15, 10m, checkResults: Checks('O', notAvailable: 5)),
+            MakeScore(2, "222", "Gap Co", "GAP", 16, 16, 10m, checkResults: OrdinaryAllPass),
         ], _ct);
 
-        var service = new PortfolioAdvisorService(_dbm);
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["NEG"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioAdvisorReport report = await Recommend("BCK", "GAP");
 
-        PortfolioRecommendation sell = Assert.Single(result.Value!.Sells);
-        Assert.Contains(sell.Reasons, r => r.Contains("Debt-to-Equity") && r.Contains("now FAILS"));
-        Assert.DoesNotContain(sell.Reasons, r => r.Contains("compare the company's scoring page"));
+        PortfolioRecommendation hold = Assert.Single(report.Holds);
+        Assert.Contains(hold.Reasons, r => r.Contains("Recovered to 16/16") && r.Contains("15/15"));
+        Assert.Contains("Ordinary check 5 now PASSES.", hold.Reasons);
+        PortfolioRecommendation sell = Assert.Single(report.Sells);
+        Assert.Contains("Ordinary check 9 is no longer computable.", sell.Reasons);
     }
 
     [Fact]
-    public async Task GetRecommendations_StoredResultsReportRetainedEarningsTrendFlip() {
+    public async Task GetRecommendations_FinancialScorecard_NamesItsChecks() {
         _ = await _dbm.BulkInsertCompanyScores([
-            MakeScore(1, "111", "Trend Co", "TRD", 14, 15, 10m, 500_000_000m, checkResults: "PPPPPPPPPPPPFPP"),
+            MakeScore(1, "111", "Bank Co", "BNK", 15, 16, 10m, checkResults: Checks('B', failing: 7)),
         ], _ct);
         _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
-            MakeScore(1, "111", "Trend Co", "TRD", 15, 15, 10m, 500_000_000m, checkResults: AllPass),
+            MakeScore(1, "111", "Bank Co", "BNK", 16, 16, 10m, checkResults: Checks('B')),
         ], _ct);
 
-        var service = new PortfolioAdvisorService(_dbm);
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["TRD"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioRecommendation sell = Assert.Single((await Recommend("BNK")).Sells);
 
-        PortfolioRecommendation sell = Assert.Single(result.Value!.Sells);
-        Assert.Contains(sell.Reasons, r => r.Contains("Retained Earnings Increased") && r.Contains("now FAILS"));
+        Assert.Contains("Bank check 7 now FAILS.", sell.Reasons);
+        Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 16/16"));
     }
 
     [Fact]
-    public async Task GetRecommendations_FailingReasonsComeFromStoredResults() {
-        // No baseline: the reasons list the currently failing checks, read from storage
+    public async Task GetRecommendations_LegacyRows_KeepTheFifteenCheckRule() {
+        // Rows from before the rebuild: 15 letters, read as the old ordinary scorecard
         _ = await _dbm.BulkInsertCompanyScores([
-            MakeScore(1, "111", "Trend Co", "TRD", 14, 15, 10m, 500_000_000m, checkResults: "PPPPPPPPPPPPFPP"),
+            MakeScore(1, "111", "Old Co", "OLD", 15, 15, 10m, checkResults: LegacyAllPass),
+            MakeScore(2, "222", "Trend Co", "TRD", 14, 15, 10m, checkResults: "PPPPPPPPPPPPFPP"),
+        ], _ct);
+        _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
+            MakeScore(1, "111", "Old Co", "OLD", 15, 15, 10m, checkResults: LegacyAllPass),
+            MakeScore(2, "222", "Trend Co", "TRD", 15, 15, 10m, checkResults: LegacyAllPass),
         ], _ct);
 
-        var service = new PortfolioAdvisorService(_dbm);
-        Result<PortfolioAdvisorReport> result = await service.GetRecommendations(["TRD"], _ct);
-        Assert.True(result.IsSuccess);
+        PortfolioAdvisorReport report = await Recommend("OLD", "TRD");
 
-        PortfolioRecommendation sell = Assert.Single(result.Value!.Sells);
-        Assert.Contains(sell.Reasons, r => r.Contains("Retained Earnings Increased") && r.Contains("FAILS"));
-        Assert.DoesNotContain(sell.Reasons, r => r.Contains("Book Value") && r.Contains("FAILS"));
+        PortfolioRecommendation hold = Assert.Single(report.Holds);
+        Assert.Equal("OLD", hold.Ticker);
+        Assert.Contains(hold.Reasons, r => r.Contains("15/15"));
+        PortfolioRecommendation sell = Assert.Single(report.Sells);
+        Assert.Contains("Check 13 now FAILS.", sell.Reasons);
+        Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 15/15"));
+    }
+
+    [Fact]
+    public async Task GetRecommendations_ScorecardChanged_ChecksNotCompared() {
+        // A legacy baseline and a bank row now: the checks mean different things
+        _ = await _dbm.BulkInsertCompanyScores([
+            MakeScore(1, "111", "Bank Co", "BNK", 15, 16, 10m, checkResults: Checks('B', failing: 16)),
+        ], _ct);
+        _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
+            MakeScore(1, "111", "Bank Co", "BNK", 15, 15, 10m, checkResults: LegacyAllPass),
+        ], _ct);
+
+        PortfolioRecommendation sell = Assert.Single((await Recommend("BNK")).Sells);
+
+        Assert.Contains(sell.Reasons, r => r.Contains("legacy 15 checks") && r.Contains("16-check bank scorecard"));
+        Assert.Contains("Bank check 16 FAILS.", sell.Reasons);
+        Assert.DoesNotContain(sell.Reasons, r => r.Contains("now FAILS"));
+    }
+
+    [Fact]
+    public async Task GetRecommendations_HeldAcrossAScorecardChange_SaysSo() {
+        _ = await _dbm.BulkInsertCompanyScores([
+            MakeScore(1, "111", "Hold Co", "HLD", 16, 16, 10m, checkResults: OrdinaryAllPass),
+        ], _ct);
+        _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
+            MakeScore(1, "111", "Hold Co", "HLD", 15, 15, 10m, checkResults: LegacyAllPass),
+        ], _ct);
+
+        PortfolioRecommendation hold = Assert.Single((await Recommend("HLD")).Holds);
+
+        Assert.Contains(hold.Reasons, r => r.Contains("16/16") && r.Contains("15/15"));
+        Assert.Contains(hold.Reasons, r => r.Contains("16-check ordinary scorecard"));
+    }
+
+    [Fact]
+    public async Task GetRecommendations_NullCheckResults_UseTheStoredCountsWithoutDetail() {
+        // Rows from before check results were stored: no rebuild from the metric columns
+        _ = await _dbm.BulkInsertCompanyScores([
+            MakeScore(1, "111", "Old Co", "OLD", 15, 15, 10m),
+            MakeScore(2, "222", "Weak Co", "WEA", 13, 15, 10m),
+        ], _ct);
+
+        PortfolioAdvisorReport report = await Recommend("OLD", "WEA");
+
+        Assert.Equal("OLD", Assert.Single(report.Holds).Ticker);
+        PortfolioRecommendation sell = Assert.Single(report.Sells);
+        Assert.Contains(sell.Reasons, r => r.Contains("13/15"));
+        Assert.Contains(sell.Reasons, r => r.Contains("not stored"));
+    }
+
+    [Fact]
+    public async Task GetRecommendations_NullBaselineResults_FallBackToFailingChecks() {
+        _ = await _dbm.BulkInsertCompanyScores([
+            MakeScore(1, "111", "Weak Co", "WEA", 15, 16, 10m, checkResults: Checks('O', failing: 2)),
+        ], _ct);
+        _ = await _dbm.BulkInsertGrahamScoreSnapshots(Baseline, [
+            MakeScore(1, "111", "Weak Co", "WEA", 15, 15, 10m),
+        ], _ct);
+
+        PortfolioRecommendation sell = Assert.Single((await Recommend("WEA")).Sells);
+
+        Assert.Contains("Ordinary check 2 FAILS.", sell.Reasons);
     }
 }

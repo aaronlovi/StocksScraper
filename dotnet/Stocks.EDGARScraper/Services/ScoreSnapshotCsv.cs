@@ -63,7 +63,12 @@ internal static class ScoreSnapshotCsv {
             ? Math.Round(value.Value, 6, MidpointRounding.AwayFromZero).ToString("0.######", CultureInfo.InvariantCulture)
             : string.Empty;
 
-    internal static char FormatResult(ScoringCheckResult result) => ScoringCheckResults.ToLetter(result);
+    /// <summary>A check's letter: P (pass), F (fail) or N (not available).</summary>
+    internal static char FormatResult(ScoringCheckResult result) => result switch {
+        ScoringCheckResult.Pass => 'P',
+        ScoringCheckResult.Fail => 'F',
+        _ => 'N',
+    };
 
     private static string BuildHeader(int checkCount, string[] metricColumns) {
         var sb = new StringBuilder("company_id,ticker,score,computable,years");

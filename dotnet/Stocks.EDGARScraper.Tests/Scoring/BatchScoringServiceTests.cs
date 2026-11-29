@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using EDGARScraper.Services;
 using Stocks.DataModels;
 using Stocks.DataModels.Enums;
 using Stocks.DataModels.Scoring;
@@ -223,7 +225,10 @@ public class BatchScoringServiceTests {
 
         foreach (CompanyScoreDetail d in details.Value!) {
             // E6a: the shared core's encoding, a scorecard letter then the 16 checks
-            Assert.Equal("O" + ScoringCheckResults.Encode(d.Checks), d.Summary.CheckResults);
+            var letters = new StringBuilder("O");
+            foreach (ScoringCheck check in d.Checks)
+                letters.Append(ScoreSnapshotCsv.FormatResult(check.Result));
+            Assert.Equal(letters.ToString(), d.Summary.CheckResults);
             string stored = d.Summary.CheckResults!;
             Assert.Equal(17, stored.Length);
             int passes = 0;

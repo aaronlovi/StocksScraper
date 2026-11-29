@@ -6,6 +6,14 @@ using Stocks.DataModels.Scoring;
 namespace Stocks.EDGARScraper.Tests.Scoring;
 
 public class ScoreSnapshotCsvTests {
+    [Theory]
+    [InlineData(ScoringCheckResult.Pass, 'P')]
+    [InlineData(ScoringCheckResult.Fail, 'F')]
+    [InlineData(ScoringCheckResult.NotAvailable, 'N')]
+    public void FormatResult_WhenGivenAnOutcome_WritesItsLetter(ScoringCheckResult result, char expected) {
+        Assert.Equal(expected, ScoreSnapshotCsv.FormatResult(result));
+    }
+
     private static List<ScoringCheck> MakeChecks(int count, params ScoringCheckResult[] results) {
         var checks = new List<ScoringCheck>(count);
         for (int i = 1; i <= count; i++)

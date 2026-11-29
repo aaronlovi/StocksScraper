@@ -137,7 +137,7 @@ public class ScoringCoreAdapterFinancialTests {
     #region Economic earnings override (W-14)
 
     private static List<ScoringConceptValue> TwoYears(decimal eq0, decimal eq1, decimal shares0, decimal shares1, decimal stockProceeds,
-        decimal? pref0 = null, decimal? pref1 = null) {
+        decimal? pref0 = null, decimal? pref1 = null, decimal? aoci0 = null, decimal? aoci1 = null) {
         var values = new List<ScoringConceptValue> {
             TenK("StockholdersEquity", eq0, Fy2023),
             TenK("CommonStockSharesOutstanding", shares0, Fy2023, "shares"),
@@ -152,11 +152,32 @@ public class ScoringCoreAdapterFinancialTests {
             values.Add(TenK("PreferredStockValue", pref0.Value, Fy2023));
         if (pref1.HasValue)
             values.Add(TenK("PreferredStockValue", pref1.Value, Fy2024));
+        if (aoci0.HasValue)
+            values.Add(TenK("AccumulatedOtherComprehensiveIncomeLossNetOfTax", aoci0.Value, Fy2023));
+        if (aoci1.HasValue)
+            values.Add(TenK("AccumulatedOtherComprehensiveIncomeLossNetOfTax", aoci1.Value, Fy2024));
         return values;
     }
 
-    private static FinancialYear Newest(List<ScoringConceptValue> values, long? marketShares) =>
-        ScoringCoreAdapter.BuildCompanyInput(CompanyId, values, FinancialGroup.Bank, marketShares).Input.FinancialYears[0];
+    private static FinancialYear Newest(List<ScoringConceptValue> values, long? marketShares, FinancialGroup group = FinancialGroup.Bank) =>
+        ScoringCoreAdapter.BuildCompanyInput(CompanyId, values, group, marketShares).Input.FinancialYears[0];
+
+    [Fact]
+    public void Override_WhenAGuardedBankYearHasAnAociChange_TakesItOut() {
+        // Q-30: a bank excludes AOCI, so the per-share form loses the AOCI change (closing − opening)
+        FinancialYear year = Newest(TwoYears(1000m, 1300m, 100m, 102m, 200m, aoci0: -20m, aoci1: 30m), marketShares: 100);
+
+        decimal expected = (1300m / 102m - 1000m / 100m) * 102m + 10m - (30m - -20m);
+        Assert.Equal(expected, year.EconomicEarningsOverride);
+    }
+
+    [Fact]
+    public void Override_WhenTheGroupKeepsAoci_LeavesTheAociChangeIn() {
+        FinancialYear year = Newest(TwoYears(1000m, 1300m, 100m, 102m, 200m, aoci0: -20m, aoci1: 30m), marketShares: 100,
+            FinancialGroup.Investment);
+
+        Assert.Equal((1300m / 102m - 1000m / 100m) * 102m + 10m, year.EconomicEarningsOverride);
+    }
 
     [Fact]
     public void Override_WhenCashIsRaisedWithoutNewShares_IsThePerShareForm() {

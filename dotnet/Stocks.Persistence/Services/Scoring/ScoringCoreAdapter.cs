@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using InnoAndLogic.Scoring.Rules.Adapters;
 using InnoAndLogic.Scoring.Rules.Input;
 using InnoAndLogic.Scoring.Rules.Options;
 using Stocks.DataModels.Enums;
@@ -72,20 +73,8 @@ public static class ScoringCoreAdapter {
 
     private const string PerShareSuffix = "/shares";
 
-    // ni_common's tolerances: against EPS × shares, against the cash-flow NI, and against EPS × shares without it
-    private const decimal EpsTolerance = 0.15m;
-    private const decimal CashFlowNetIncomeTolerance = 0.5m;
-    private const decimal EpsToleranceWithoutCashFlowNetIncome = 0.25m;
-
-    // The economic-earnings guards: share counts within [0.5, 2] × the market count; a raise is over 10% of opening
-    // equity with under 5% more shares; a takeover is over 5% more shares paid for at under 80% of opening book
-    private const decimal MinSheetSharesToMarket = 0.5m;
-    private const decimal MaxSheetSharesToMarket = 2m;
-    private const decimal RaiseShareOfOpeningEquity = 0.10m;
-    private const decimal ShareGrowthLimit = 1.05m;
-    private const decimal TakeoverPaidShareOfBook = 0.8m;
-
-    // LLD 6.5's opening sheet, as the core finds it: its default rules' window (330 to 400 days before the year end)
+    // The rules whose opening-sheet window (330 to 400 days before the year end) the guards' opening sheet uses: the
+    // core's defaults, as given to Aggregate
     private static readonly AggregationRules DefaultAggregationRules = new();
 
     /// <summary>The concepts whose currencies choose the reporting currency: equity (and what derives it), net income and OCF.</summary>
@@ -131,7 +120,7 @@ public static class ScoringCoreAdapter {
 
         bool financial = group != FinancialGroup.None;
         IReadOnlyList<FinancialYear> financialYears = financial
-            ? BuildFinancialYears(years, sheets, annualData, marketShares)
+            ? BuildFinancialYears(years, sheets, annualData, marketShares, FinancialGroupMap.ExcludesAoci(group))
             : [];
         IReadOnlyDictionary<string, decimal>? newestAnnual = financial && annualData.Count > 0 ? annualData[0] : null;
 
@@ -190,7 +179,8 @@ public static class ScoringCoreAdapter {
 
     /// <summary>
     /// Net income to common, reconciled as the prototype's <c>ni_common</c> (FI-1): the tag, else net income less
-    /// preferred dividends, checked against EPS × shares and the cash-flow net income; null when the checks fail.
+    /// preferred dividends, checked against EPS × shares and the cash-flow net income by the core's
+    /// <see cref="NetIncomeToCommon.Reconcile"/>; null when the checks fail.
     /// </summary>
     internal static decimal? ReconcileNetIncomeToCommon(IReadOnlyDictionary<string, decimal> yearData) {
         decimal? reported = ValueOrNull(yearData, NetIncomeToCommonConcept);
@@ -206,25 +196,8 @@ public static class ScoringCoreAdapter {
 
         decimal? epsTimesShares = EpsTimesShares(yearData, DilutedEpsConcept, DilutedSharesConcept)
             ?? EpsTimesShares(yearData, BasicEpsConcept, BasicSharesConcept);
-        // A zero cash-flow net income counts as none (the prototype's truthiness)
         decimal? cashFlowNetIncome = ValueOrNull(yearData, ProfitLossConcept) ?? ValueOrNull(yearData, NetIncomeLossConcept);
-        if (cashFlowNetIncome == 0m)
-            cashFlowNetIncome = null;
-
-        if (!epsTimesShares.HasValue) {
-            if (cashFlowNetIncome.HasValue && !IsWithin(candidate, cashFlowNetIncome.Value, CashFlowNetIncomeTolerance))
-                return null;
-            return candidate;
-        }
-        if (IsWithin(candidate, epsTimesShares.Value, EpsTolerance))
-            return candidate;
-        if (cashFlowNetIncome.HasValue) {
-            decimal closer = Math.Abs(epsTimesShares.Value - cashFlowNetIncome.Value) < Math.Abs(candidate - cashFlowNetIncome.Value)
-                ? epsTimesShares.Value
-                : candidate;
-            return IsWithin(closer, cashFlowNetIncome.Value, CashFlowNetIncomeTolerance) ? closer : null;
-        }
-        return IsWithin(candidate, epsTimesShares.Value, EpsToleranceWithoutCashFlowNetIncome) ? candidate : null;
+        return NetIncomeToCommon.Reconcile(candidate, epsTimesShares, cashFlowNetIncome);
     }
 
     /// <summary>Common dividends paid, as a positive: the first of <see cref="CommonDividendsChain"/>, else 0.</summary>
@@ -237,16 +210,24 @@ public static class ScoringCoreAdapter {
         + Math.Max(0m, ScoringService.ResolveField(yearData, AssetSaleGainChain, 0m)!.Value);
 
     private static List<FinancialYear> BuildFinancialYears(
-        List<AnnualYear> years, List<BalanceSheet> sheets, List<IReadOnlyDictionary<string, decimal>> annualData, long? marketShares) {
+        List<AnnualYear> years, List<BalanceSheet> sheets, List<IReadOnlyDictionary<string, decimal>> annualData,
+        long? marketShares, bool excludeAoci) {
         var financialYears = new List<FinancialYear>(years.Count);
         for (int i = 0; i < years.Count; i++) {
             IReadOnlyDictionary<string, decimal> yearData = annualData[i];
             decimal commonDividends = ResolveCommonDividends(yearData);
-            int opening = OpeningSheetIndex(sheets, i);
-            EconomicEarningsGuard guard = opening < 0
-                ? EconomicEarningsGuard.NotApplied
-                : ResolveEconomicEarningsGuard(sheets[opening], annualData[opening], sheets[i], yearData,
-                    years[i].NetCommonIssuance, commonDividends, marketShares);
+            int opening = OpeningSheets.FindIndex(years[i].YearEnd, sheets, DefaultAggregationRules);
+            EconomicEarningsGuardResult guard = opening < 0
+                ? EconomicEarningsGuardResult.NotApplied
+                : EconomicEarningsGuards.Evaluate(new EconomicEarningsGuardInput(
+                    sheets[opening],
+                    sheets[i],
+                    ScoringService.ResolveField(annualData[opening], SheetSharesChain, null),
+                    ScoringService.ResolveField(yearData, SheetSharesChain, null),
+                    marketShares,
+                    years[i].NetCommonIssuance,
+                    commonDividends,
+                    excludeAoci));
             financialYears.Add(new FinancialYear(
                 years[i].YearEnd,
                 ReconcileNetIncomeToCommon(yearData),
@@ -259,79 +240,10 @@ public static class ScoringCoreAdapter {
         return financialYears;
     }
 
-    /// <summary>
-    /// LLD 6.5's opening sheet of year <paramref name="index"/>: the newest older sheet at least
-    /// <see cref="AggregationRules.OpeningMinDays"/> before it, used only within <see cref="AggregationRules.OpeningMaxDays"/>
-    /// and with equity (the core's default rules); -1 when none.
-    /// </summary>
-    private static int OpeningSheetIndex(List<BalanceSheet> sheets, int index) {
-        DateOnly yearEnd = sheets[index].ReportDate;
-        for (int j = index + 1; j < sheets.Count; j++) {
-            int days = yearEnd.DayNumber - sheets[j].ReportDate.DayNumber;
-            if (days < DefaultAggregationRules.OpeningMinDays)
-                continue;
-            return days <= DefaultAggregationRules.OpeningMaxDays && sheets[j].Equity.HasValue ? j : -1;
-        }
-        return -1;
-    }
-
-    /// <summary>
-    /// W-14: the prototype's per-share economic earnings for cash raised without new shares, or null for a takeover
-    /// year; only when both sheets' share counts are within [0.5, 2] × the market share count.
-    /// </summary>
-    private static EconomicEarningsGuard ResolveEconomicEarningsGuard(
-        BalanceSheet openingSheet, IReadOnlyDictionary<string, decimal> openingData,
-        BalanceSheet closingSheet, IReadOnlyDictionary<string, decimal> closingData,
-        decimal netCommonIssuance, decimal commonDividends, long? marketShares) {
-        if (!openingSheet.Equity.HasValue || !closingSheet.Equity.HasValue || !marketShares.HasValue || marketShares.Value <= 0)
-            return EconomicEarningsGuard.NotApplied;
-        decimal? openingShares = ScoringService.ResolveField(openingData, SheetSharesChain, null);
-        decimal? closingShares = ScoringService.ResolveField(closingData, SheetSharesChain, null);
-        if (!openingShares.HasValue || !closingShares.HasValue || openingShares.Value == 0m || closingShares.Value == 0m)
-            return EconomicEarningsGuard.NotApplied;
-        decimal market = marketShares.Value;
-        if (!IsNearMarketCount(openingShares.Value, market) || !IsNearMarketCount(closingShares.Value, market))
-            return EconomicEarningsGuard.NotApplied;
-
-        decimal openingEquity = openingSheet.Equity.Value;
-        decimal closingEquity = closingSheet.Equity.Value;
-        decimal s0 = openingShares.Value;
-        decimal s1 = closingShares.Value;
-        if (netCommonIssuance > RaiseShareOfOpeningEquity * openingEquity && s1 < ShareGrowthLimit * s0) {
-            // Preferred comes out of each side only when both sheets report it
-            bool bothPreferred = openingSheet.PreferredValue.HasValue && openingSheet.PreferredValue.Value != 0m
-                && closingSheet.PreferredValue.HasValue && closingSheet.PreferredValue.Value != 0m;
-            decimal p0 = bothPreferred ? openingSheet.PreferredValue!.Value : 0m;
-            decimal p1 = bothPreferred ? closingSheet.PreferredValue!.Value : 0m;
-            decimal perShare = ((closingEquity - p1) / s1 - (openingEquity - p0) / s0) * s1 + commonDividends;
-            return new EconomicEarningsGuard(true, perShare);
-        }
-        if (s1 > ShareGrowthLimit * s0 && netCommonIssuance < TakeoverPaidShareOfBook * (s1 - s0) * (openingEquity / s0))
-            return new EconomicEarningsGuard(true, null);
-        return EconomicEarningsGuard.NotApplied;
-    }
-
-    private static bool IsNearMarketCount(decimal sheetShares, decimal marketShares) =>
-        sheetShares >= MinSheetSharesToMarket * marketShares && sheetShares <= MaxSheetSharesToMarket * marketShares;
-
     private static decimal? EpsTimesShares(IReadOnlyDictionary<string, decimal> yearData, string epsConcept, string sharesConcept) {
         decimal? eps = ValueOrNull(yearData, epsConcept);
         decimal? shares = ValueOrNull(yearData, sharesConcept);
         return eps.HasValue && shares.HasValue && shares.Value != 0m ? eps.Value * shares.Value : null;
-    }
-
-    /// <summary>|a − b| ≤ tolerance × max(|a|, |b|); true when both are 0 (the prototype's <c>within</c>).</summary>
-    private static bool IsWithin(decimal a, decimal b, decimal tolerance) {
-        decimal larger = Math.Max(Math.Abs(a), Math.Abs(b));
-        return larger == 0m || Math.Abs(a - b) <= tolerance * larger;
-    }
-
-    /// <summary>A W-14 guard's outcome for one year.</summary>
-    /// <param name="Applied">True when a guard fired, so <paramref name="Value"/> replaces the core's economic earnings.</param>
-    /// <param name="Value">The guard's economic earnings; null = no value for the year (a takeover).</param>
-    private sealed record EconomicEarningsGuard(bool Applied, decimal? Value) {
-        /// <summary>No guard fired: the core computes the year's economic earnings.</summary>
-        public static readonly EconomicEarningsGuard NotApplied = new(false, null);
     }
 
     private static AnnualYear ToAnnualYear(

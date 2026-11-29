@@ -7,9 +7,12 @@ using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
 using Stocks.Shared;
 using Stocks.Shared.Models;
+using CheckCatalog = InnoAndLogic.Scoring.Rules.Evaluation.CheckCatalog;
+using CheckDefinition = InnoAndLogic.Scoring.Rules.Evaluation.CheckDefinition;
 using CheckOutcome = InnoAndLogic.Scoring.Rules.Common.CheckOutcome;
 using DecodedScore = InnoAndLogic.Scoring.Rules.Evaluation.DecodedScore;
 using DecodeResult = InnoAndLogic.Scoring.Rules.Common.Result<InnoAndLogic.Scoring.Rules.Evaluation.DecodedScore>;
+using EvaluationRules = InnoAndLogic.Scoring.Rules.Options.EvaluationRules;
 using ScoreEncoding = InnoAndLogic.Scoring.Rules.Evaluation.ScoreEncoding;
 
 namespace Stocks.Persistence.Services;
@@ -26,6 +29,9 @@ namespace Stocks.Persistence.Services;
 public sealed class PortfolioAdvisorService {
     private const string TriggerFiling = "filing";
     private const string TriggerPrice = "price";
+
+    // The rules scoring runs with, whose thresholds the catalog shows
+    private static readonly EvaluationRules DefaultEvaluationRules = new();
 
     private readonly IDbmService _dbm;
 
@@ -203,11 +209,15 @@ public sealed class PortfolioAdvisorService {
             : $"the {ScoreEncoding.CheckCount}-check {checks.Scorecard.ToString().ToLowerInvariant()} scorecard";
 
     /// <summary>
-    /// A check named by scorecard and number ("Bank check 7"; a legacy row's "Check 13"). Names come
-    /// with the core's check catalog (plan 8.14).
+    /// A check's name and pass condition from the core's catalog, such as "Debt to equity (&lt; 0.5)"; a legacy row's
+    /// check is "Check 13", as the catalog describes only the core's scorecards.
     /// </summary>
-    private static string CheckLabel(DecodedScore checks, int number) =>
-        checks.IsLegacy ? $"Check {number}" : $"{checks.Scorecard} check {number}";
+    private static string CheckLabel(DecodedScore checks, int number) {
+        if (checks.IsLegacy)
+            return $"Check {number}";
+        CheckDefinition check = CheckCatalog.For(checks.Scorecard, DefaultEvaluationRules)[number - 1];
+        return $"{check.Name} ({check.Threshold})";
+    }
 
     /// <summary>The scorecard change between the rows, or null when both decode alike or either has no stored checks.</summary>
     private static string? DescribeScorecardChange(CompanyScoreSummary baseline, CompanyScoreSummary current) {

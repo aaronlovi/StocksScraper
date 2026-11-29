@@ -6,6 +6,10 @@ using Stocks.DataModels.Scoring;
 using Stocks.Persistence.Database;
 using Stocks.Persistence.Services;
 using Stocks.Shared;
+using CheckCatalog = InnoAndLogic.Scoring.Rules.Evaluation.CheckCatalog;
+using CheckDefinition = InnoAndLogic.Scoring.Rules.Evaluation.CheckDefinition;
+using EvaluationRules = InnoAndLogic.Scoring.Rules.Options.EvaluationRules;
+using Scorecard = InnoAndLogic.Scoring.Rules.Common.Scorecard;
 
 namespace Stocks.EDGARScraper.Tests;
 
@@ -35,6 +39,17 @@ public class PortfolioAdvisorTests {
         for (int i = 1; i <= 16; i++)
             letters[i] = i == failing ? 'F' : i == notAvailable ? 'N' : 'P';
         return new string(letters);
+    }
+
+    /// <summary>A check as the advisor names it: the core catalog's name and threshold.</summary>
+    private static string Named(Scorecard scorecard, int number) {
+        CheckDefinition check = CheckCatalog.For(scorecard, new EvaluationRules())[number - 1];
+        return $"{check.Name} ({check.Threshold})";
+    }
+
+    [Fact]
+    public void Named_WhenTheOrdinaryDebtCheck_ReadsAsTheCoreNamesIt() {
+        Assert.StartsWith("Debt to equity (< ", Named(Scorecard.Ordinary, 1));
     }
 
     private async Task SeedScenario() {
@@ -84,7 +99,7 @@ public class PortfolioAdvisorTests {
         // Fundamentals identical to baseline -> price-driven
         Assert.Equal("price", sell.Trigger);
         Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 16/16"));
-        Assert.Contains("Ordinary check 15 now FAILS.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 15) + " now FAILS.", sell.Reasons);
     }
 
     [Fact]
@@ -95,7 +110,7 @@ public class PortfolioAdvisorTests {
 
         Assert.Equal("BUY", buy.Ticker);
         Assert.Contains(buy.Reasons, r => r.Contains("Newly qualified") && r.Contains("15/16"));
-        Assert.Contains("Ordinary check 14 now PASSES.", buy.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 14) + " now PASSES.", buy.Reasons);
         Assert.Equal("price", buy.Trigger);
     }
 
@@ -122,7 +137,7 @@ public class PortfolioAdvisorTests {
         PortfolioRecommendation sell = Assert.Single(report.Sells);
         Assert.Null(sell.Trigger);
         // Without a baseline, the reasons list the checks failing now
-        Assert.Contains("Ordinary check 3 FAILS.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 3) + " FAILS.", sell.Reasons);
     }
 
     [Fact]
@@ -136,7 +151,7 @@ public class PortfolioAdvisorTests {
         PortfolioAdvisorReport report = await Recommend("GAP");
 
         PortfolioRecommendation sell = Assert.Single(report.Sells);
-        Assert.Contains("Ordinary check 16 can't be computed.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 16) + " can't be computed.", sell.Reasons);
         Assert.Empty(report.Holds);
         Assert.Empty(report.Buys);
     }
@@ -156,9 +171,9 @@ public class PortfolioAdvisorTests {
 
         PortfolioRecommendation hold = Assert.Single(report.Holds);
         Assert.Contains(hold.Reasons, r => r.Contains("Recovered to 16/16") && r.Contains("15/15"));
-        Assert.Contains("Ordinary check 5 now PASSES.", hold.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 5) + " now PASSES.", hold.Reasons);
         PortfolioRecommendation sell = Assert.Single(report.Sells);
-        Assert.Contains("Ordinary check 9 is no longer computable.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 9) + " is no longer computable.", sell.Reasons);
     }
 
     [Fact]
@@ -172,7 +187,7 @@ public class PortfolioAdvisorTests {
 
         PortfolioRecommendation sell = Assert.Single((await Recommend("BNK")).Sells);
 
-        Assert.Contains("Bank check 7 now FAILS.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Bank, 7) + " now FAILS.", sell.Reasons);
         Assert.Contains(sell.Reasons, r => r.Contains("Dropped from 16/16"));
     }
 
@@ -211,7 +226,7 @@ public class PortfolioAdvisorTests {
         PortfolioRecommendation sell = Assert.Single((await Recommend("BNK")).Sells);
 
         Assert.Contains(sell.Reasons, r => r.Contains("legacy 15 checks") && r.Contains("16-check bank scorecard"));
-        Assert.Contains("Bank check 16 FAILS.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Bank, 16) + " FAILS.", sell.Reasons);
         Assert.DoesNotContain(sell.Reasons, r => r.Contains("now FAILS"));
     }
 
@@ -257,6 +272,6 @@ public class PortfolioAdvisorTests {
 
         PortfolioRecommendation sell = Assert.Single((await Recommend("WEA")).Sells);
 
-        Assert.Contains("Ordinary check 2 FAILS.", sell.Reasons);
+        Assert.Contains(Named(Scorecard.Ordinary, 2) + " FAILS.", sell.Reasons);
     }
 }

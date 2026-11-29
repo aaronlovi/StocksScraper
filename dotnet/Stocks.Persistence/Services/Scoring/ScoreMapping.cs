@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using InnoAndLogic.Scoring.Rules.Aggregation;
 using InnoAndLogic.Scoring.Rules.Common;
 using InnoAndLogic.Scoring.Rules.Evaluation;
@@ -69,7 +68,7 @@ public static class ScoreMapping {
         ScoreResult score = core.Score;
         string? financialJson = score.DisplayFigures.Financial is null
             ? null
-            : JsonSerializer.Serialize(score.DisplayFigures.Financial);
+            : CompanyFiguresJson.SerializeFinancial(score.DisplayFigures.Financial);
         return new SharedScoreFields(
             financialJson,
             score.IsStale,

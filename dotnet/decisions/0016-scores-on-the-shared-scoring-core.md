@@ -11,13 +11,14 @@ The two projects agreed a shared core, `stocks-scoring-core` (public, `github.co
 ## Decision
 
 ### Packages
-- EDGAR consumes the core's released NuGet packages from `dotnet/packages/` (a local source in `NuGet.config`): `InnoAndLogic.Scoring.Rules` (Stocks.DataModels), `.Data` (Stocks.Persistence) and `.TestCases` (the test project). Currently **v1.2.0**.
+- EDGAR consumes the core's released NuGet packages from `dotnet/packages/` (a local source in `NuGet.config`): `InnoAndLogic.Scoring.Rules` (Stocks.DataModels), `.Data` (Stocks.Persistence) and `.TestCases` (the test project). Currently **v1.3.0**.
 - `scripts/update-scoring-core.sh vX.Y.Z` downloads the three packages from the GitHub release, replaces the old ones and moves the three references; it changes nothing unless every package downloads. A version change is followed by the build, the tests and the footprint check in `docs/shared-scoring/runbook.md`.
 
 ### What EDGAR keeps and what the core owns
 - **EDGAR keeps the data rules** (ADR 0013): the tag chains and fallbacks, summing of co-reported lines, missing versus zero per field, duplicate facts in several units, the filing's own period, annual year keys. `ScoringCoreAdapter` uses them to build the core's `CompanyInput`: up to 6 annual years and sheets (9 for the moat), the latest balance sheet with gaps filled from the newest 10-K, one reporting currency per company, and for a financial group the per-year financial inputs.
 - **The core owns the scoring rules:** the window, owner earnings and capex (gross, signs normalized with `Abs`), net cash flow, ROE (Σ ÷ Σ with average equity, the opening sheet 330–400 days back), the sign rule, the 16 ordinary and 16 financial checks, the max price and upside, stale and FX flags, and the check-string encoding.
 - **Shared adapter helpers (v1.2.0):** the opening-sheet lookup, the W-14 economic-earnings guards (with Q-30: the AOCI change comes out of a per-share-guarded year when the group excludes AOCI), the net-income-to-common reconciliation, the financial figures JSON and the check catalog. EDGAR passes its own figures; the thresholds and formulas are the core's.
+- **Sale proceeds and preferred (v1.3.0, Q-32 and Q-33):** net cash flow leaves out cash received for businesses sold and PP&E sales above the window's median PP&E sales; the ordinary book value (checks 2, 3 and 10 and the max price) leaves out the newest annual preferred value. EDGAR's `BusinessSaleProceeds` is the first non-zero of `ProceedsFromDivestitureOfBusinessesNetOfCashDivested`, `ProceedsFromDivestitureOfBusinesses` and `ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates`, floored at 0. Sales of interests in consolidated subsidiaries are left out: they recur as routine at some filers, a mortgage REIT among them (Aaron 2026-11-29).
 - **The currency of a company's figures:** the majority currency, counted per fact over its equity, net income and operating cash flow facts (a tie goes to USD). Facts in another currency are dropped before grouping. Conversion to the USD price is ADR 0017.
 
 ### Financial groups and scorecards

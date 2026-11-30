@@ -45,6 +45,16 @@ public static class ScoringCoreAdapter {
         "GainLossOnSaleOfBusiness", "DisposalGroupNotDiscontinuedOperationGainLossOnDisposal",
     ];
 
+    /// <summary>
+    /// Cash received for businesses sold (Q-32): the first non-zero of these, floored at 0. Sales of interests in
+    /// consolidated subsidiaries are left out: they recur as routine at some filers (Aaron 2026-11-29).
+    /// </summary>
+    internal static readonly string[] BusinessSaleProceedsChain = [
+        "ProceedsFromDivestitureOfBusinessesNetOfCashDivested",
+        "ProceedsFromDivestitureOfBusinesses",
+        "ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates",
+    ];
+
     /// <summary>Gains on PP&amp;E and other assets sold: the first of these.</summary>
     internal static readonly string[] AssetSaleGainChain = [
         "GainLossOnSaleOfPropertyPlantEquipment", "GainLossOnDispositionOfAssets1", "GainLossOnDispositionOfAssets",
@@ -268,7 +278,9 @@ public static class ScoringCoreAdapter {
             NetDebtIssuance: ScoringService.ResolveNetDebtIssuance(yearData),
             NetCommonIssuance: ScoringService.ResolveNetStockIssuance(yearData),
             NetPreferredIssuance: ScoringService.ResolveNetPreferredIssuance(yearData),
-            DividendsPaid: Math.Abs(ScoringService.ResolveField(yearData, ScoringService.DividendsChain, 0m)!.Value));
+            DividendsPaid: Math.Abs(ScoringService.ResolveField(yearData, ScoringService.DividendsChain, 0m)!.Value)) {
+            BusinessSaleProceeds = Math.Max(0m, FirstNonZero(yearData, BusinessSaleProceedsChain)),
+        };
     }
 
     private static BalanceSheet ToBalanceSheet(DateOnly reportDate, IReadOnlyDictionary<string, decimal> sheetData) =>

@@ -44,6 +44,10 @@ public static class SharedScoringInputs {
         "GainLossOnDispositionOfAssets",
         // Accumulated OCI, excluded from economic earnings for some financial groups (Q-16)
         "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+        // Business-sale proceeds, left out of net cash flow (Q-32, core v1.3.0)
+        "ProceedsFromDivestitureOfBusinessesNetOfCashDivested",
+        "ProceedsFromDivestitureOfBusinesses",
+        "ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates",
     ];
 
     /// <summary>

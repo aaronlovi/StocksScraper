@@ -36,6 +36,9 @@ public class SharedScoringInputsTests {
     [InlineData("GainLossOnDispositionOfAssets1")]
     [InlineData("GainLossOnDispositionOfAssets")]
     [InlineData("AccumulatedOtherComprehensiveIncomeLossNetOfTax")]
+    [InlineData("ProceedsFromDivestitureOfBusinessesNetOfCashDivested")]
+    [InlineData("ProceedsFromDivestitureOfBusinesses")]
+    [InlineData("ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates")]
     public void ConceptNames_WhenChecked_HasTheCoresNewInput(string concept) {
         Assert.Contains(concept, SharedScoringInputs.ConceptNames);
         Assert.DoesNotContain(concept, ScoringService.AllConceptNames);

@@ -167,6 +167,54 @@ public class ScoringCoreAdapterTests {
         Assert.Equal(0m, OnlyYear(TenK("NetIncomeLoss", 1m, Fy2024)).PpeSales);
     }
 
+    [Theory]
+    [InlineData("ProceedsFromDivestitureOfBusinessesNetOfCashDivested")]
+    [InlineData("ProceedsFromDivestitureOfBusinesses")]
+    [InlineData("ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates")]
+    public void Year_WhenOneBusinessSaleTag_TakesItsProceeds(string concept) {
+        Assert.Equal(40m, OnlyYear(TenK(concept, 40m, Fy2024)).BusinessSaleProceeds);
+    }
+
+    [Fact]
+    public void Year_WhenSeveralBusinessSaleTags_TakesTheFirstInChainOrder() {
+        AnnualYear year = OnlyYear(
+            TenK("ProceedsFromDivestitureOfBusinessesAndInterestsInAffiliates", 70m, Fy2024),
+            TenK("ProceedsFromDivestitureOfBusinesses", 60m, Fy2024),
+            TenK("ProceedsFromDivestitureOfBusinessesNetOfCashDivested", 50m, Fy2024));
+
+        Assert.Equal(50m, year.BusinessSaleProceeds);
+    }
+
+    [Fact]
+    public void Year_WhenTheFirstBusinessSaleTagIsZero_TakesTheNextNonZero() {
+        AnnualYear year = OnlyYear(
+            TenK("ProceedsFromDivestitureOfBusinessesNetOfCashDivested", 0m, Fy2024),
+            TenK("ProceedsFromDivestitureOfBusinesses", 60m, Fy2024));
+
+        Assert.Equal(60m, year.BusinessSaleProceeds);
+    }
+
+    [Fact]
+    public void Year_WhenTheBusinessSaleProceedsAreNegative_IsZero() {
+        AnnualYear year = OnlyYear(
+            TenK("ProceedsFromDivestitureOfBusinessesNetOfCashDivested", -26m, Fy2024),
+            TenK("ProceedsFromDivestitureOfBusinesses", 60m, Fy2024));
+
+        Assert.Equal(0m, year.BusinessSaleProceeds);
+    }
+
+    [Fact]
+    public void Year_WhenOnlyAnInterestInConsolidatedSubsidiariesIsSold_HasZeroBusinessSaleProceeds() {
+        AnnualYear year = OnlyYear(TenK("ProceedsFromDivestitureOfInterestInConsolidatedSubsidiaries", 200m, Fy2024));
+
+        Assert.Equal(0m, year.BusinessSaleProceeds);
+    }
+
+    [Fact]
+    public void Year_WhenNoBusinessSaleTag_HasZeroBusinessSaleProceeds() {
+        Assert.Equal(0m, OnlyYear(TenK("NetIncomeLoss", 1m, Fy2024)).BusinessSaleProceeds);
+    }
+
     [Fact]
     public void Year_WhenNoCashChange_IsNullChangeInCash() {
         Assert.Null(OnlyYear(TenK("NetIncomeLoss", 1m, Fy2024)).ChangeInCash);

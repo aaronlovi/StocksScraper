@@ -83,11 +83,12 @@ Kept under `snapshots/` (git-ignored; don't delete):
 
 | File | What it is |
 |---|---|
-| `snapshots/shared/843debe-e12-value.csv`, `-moat.csv` | The adopted state on the 2026-11-22 load (core v1.2.0, E12's columns): the baseline for the next change |
+| `snapshots/shared/6b6042b-core130-value.csv`, `-moat.csv` | The adopted state on the 2026-11-22 load (core v1.3.0: Q-32 and Q-33): the baseline for the next change; the live tables equal it |
+| `snapshots/shared/843debe-e12-value.csv`, `-moat.csv` | The state before v1.3.0 (core v1.2.0, E12's columns) |
 | `snapshots/m15q28/live-value.csv`, `live-v5-decided.csv` | The prototype's expected line (ordinary rows, and the financial groups' V5 scores) |
 | `snapshots/m15q28/e7a/live-moat.csv` | The prototype's moat pass |
 
-Against the prototype's line, the adopted state differs only by the expected differences listed in ADR 0016 (179 value scores, 49 moat scores). A new difference needs a cause before the change is committed.
+Against the prototype's line, the v1.2.0 state (`843debe-e12`) differs only by the expected differences listed in ADR 0016 (179 value scores, 49 moat scores). v1.3.0 then changed 290 value and 77 moat scores, as measured before its release (Q-32 and Q-33). A new difference needs a cause before the change is committed.
 
 ## 6. Troubleshooting
 

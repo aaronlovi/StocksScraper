@@ -747,6 +747,103 @@ public sealed class DbmInMemoryData {
         return results;
     }
 
+    // Restated openings (Q-35): GetRestatedOpeningsStmt's selection
+
+    public IReadOnlyCollection<RestatedOpeningValue> GetRestatedOpenings(
+        RestatedOpeningsRequest request, DateOnly? asOfDate, ulong? companyId) {
+        var sicCodes = new HashSet<int>(request.SicCodes);
+        var scoringConcepts = new HashSet<string>(request.ScoringConceptNames, StringComparer.Ordinal);
+        var restatedConcepts = new HashSet<string>(request.RestatedConceptNames, StringComparer.Ordinal);
+        var results = new List<RestatedOpeningValue>();
+
+        lock (_mutex) {
+            // The 10-Ks of the companies with one of the SIC codes, public by the as-of date
+            var tenKs = new Dictionary<ulong, Submission>();
+            foreach (Submission s in _submissions) {
+                if (s.FilingType != FilingType.TenK)
+                    continue;
+                if (companyId.HasValue && s.CompanyId != companyId.Value)
+                    continue;
+                if (asOfDate.HasValue && !IsPublicByDate(s, asOfDate.Value))
+                    continue;
+                if (GetCompanySicNoLock(s.CompanyId)?.SicCode is not int sic || !sicCodes.Contains(sic))
+                    continue;
+                tenKs[s.SubmissionId] = s;
+            }
+
+            var conceptNames = new Dictionary<long, string>();
+            foreach (ConceptDetailsDTO c in _taxonomyConcepts)
+                conceptNames[c.ConceptId] = c.Name;
+
+            // A 10-K date counts when the 10-K has any scoring concept, as in the scoring fetch
+            var datesByCompany = new Dictionary<ulong, SortedSet<DateOnly>>();
+            foreach (DataPoint dp in _dataPoints) {
+                if (!tenKs.TryGetValue(dp.SubmissionId, out Submission? s) || s.CompanyId != dp.CompanyId)
+                    continue;
+                if (!conceptNames.TryGetValue(dp.TaxonomyConceptId, out string? name) || !scoringConcepts.Contains(name))
+                    continue;
+                if (!datesByCompany.TryGetValue(dp.CompanyId, out SortedSet<DateOnly>? dates)) {
+                    dates = new SortedSet<DateOnly>();
+                    datesByCompany[dp.CompanyId] = dates;
+                }
+                dates.Add(s.ReportDate);
+            }
+
+            // Each of the newest dates with the date before it, when that is 330–400 days back
+            var openingByTenK = new Dictionary<RestatedTenKKey, DateOnly>();
+            foreach ((ulong company, SortedSet<DateOnly> dates) in datesByCompany) {
+                var newestFirst = new List<DateOnly>(dates.Reverse());
+                for (int i = 0; i + 1 < newestFirst.Count && i < request.YearLimit; i++) {
+                    int days = newestFirst[i].DayNumber - newestFirst[i + 1].DayNumber;
+                    if (days >= request.OpeningMinDays && days <= request.OpeningMaxDays)
+                        openingByTenK[new RestatedTenKKey(company, newestFirst[i])] = newestFirst[i + 1];
+                }
+            }
+
+            // The instant facts at the opening date: one per (company, 10-K date, concept), usd first, then the newest
+            var bestByKey = new Dictionary<RestatedFactKey, DataPoint>();
+            foreach (DataPoint dp in _dataPoints) {
+                if (!tenKs.TryGetValue(dp.SubmissionId, out Submission? s) || s.CompanyId != dp.CompanyId)
+                    continue;
+                if (!openingByTenK.TryGetValue(new RestatedTenKKey(dp.CompanyId, s.ReportDate), out DateOnly opening))
+                    continue;
+                if (dp.DatePair.StartDate != dp.DatePair.EndDate || dp.DatePair.EndDate != opening)
+                    continue;
+                if (!conceptNames.TryGetValue(dp.TaxonomyConceptId, out string? name) || !restatedConcepts.Contains(name))
+                    continue;
+                var key = new RestatedFactKey(dp.CompanyId, s.ReportDate, name);
+                if (!bestByKey.TryGetValue(key, out DataPoint? current) || IsPreferredRestatedFact(dp, current))
+                    bestByKey[key] = dp;
+            }
+
+            foreach ((RestatedFactKey key, DataPoint dp) in bestByKey) {
+                DateOnly opening = openingByTenK[new RestatedTenKKey(key.CompanyId, key.ReportDate)];
+                results.Add(new RestatedOpeningValue(
+                    key.CompanyId, key.ReportDate, opening, key.ConceptName, dp.Value, dp.Units.UnitNameNormalized));
+            }
+        }
+        return results;
+    }
+
+    private static bool IsPreferredRestatedFact(DataPoint candidate, DataPoint current) {
+        bool candidateUsd = candidate.Units.UnitNameNormalized == "usd";
+        bool currentUsd = current.Units.UnitNameNormalized == "usd";
+        if (candidateUsd != currentUsd)
+            return candidateUsd;
+        return candidate.DataPointId > current.DataPointId;
+    }
+
+    /// <summary>A company's 10-K, by its report date.</summary>
+    /// <param name="CompanyId">The company.</param>
+    /// <param name="ReportDate">The 10-K's report date.</param>
+    private sealed record RestatedTenKKey(ulong CompanyId, DateOnly ReportDate);
+
+    /// <summary>One concept of a company's 10-K.</summary>
+    /// <param name="CompanyId">The company.</param>
+    /// <param name="ReportDate">The 10-K's report date.</param>
+    /// <param name="ConceptName">The us-gaap concept.</param>
+    private sealed record RestatedFactKey(ulong CompanyId, DateOnly ReportDate, string ConceptName);
+
     // Whether a filing was publicly available by the end of the given day
     private static bool IsPublicByDate(Submission s, DateOnly asOfDate) {
         if (s.ReportDate > asOfDate)

@@ -498,6 +498,20 @@ public sealed class DbmService : IDisposable, IDbmService {
         }
     }
 
+    public async Task<Result<IReadOnlyCollection<RestatedOpeningValue>>> GetRestatedOpenings(
+        RestatedOpeningsRequest request, DateOnly? asOfDate, ulong? companyId, CancellationToken ct) {
+        var stmt = new GetRestatedOpeningsStmt(request, asOfDate, companyId);
+        DbStmtResult res = await _exec.ExecuteQueryWithRetry(stmt, ct);
+        if (res.IsSuccess) {
+            _logger.LogInformation("GetRestatedOpenings success - AsOfDate: {AsOfDate}, CompanyId: {CompanyId}, Num results: {NumResults}",
+                asOfDate, companyId, stmt.Results.Count);
+            return Result<IReadOnlyCollection<RestatedOpeningValue>>.Success(stmt.Results);
+        } else {
+            _logger.LogWarning("GetRestatedOpenings failed with error {Error}", res.ErrorMessage);
+            return Result<IReadOnlyCollection<RestatedOpeningValue>>.Failure(res);
+        }
+    }
+
     public async Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllLatestPrices(CancellationToken ct) {
         var stmt = new GetAllLatestPricesStmt();
         DbStmtResult res = await _exec.ExecuteQueryWithRetry(stmt, ct);

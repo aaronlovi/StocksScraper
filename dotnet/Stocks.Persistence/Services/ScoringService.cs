@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using InnoAndLogic.Scoring.Data.Fx;
@@ -467,6 +468,14 @@ public class ScoringService {
             list.Add(new ScoringConceptValue(bv.ConceptName, bv.Value, bv.ReportDate, bv.BalanceTypeId, bv.FilingTypeId, bv.Unit));
         }
 
+        // 6b. The insurers' openings as their later 10-Ks restate them, for the LDTI flag (Q-35)
+        Result<IReadOnlyCollection<RestatedOpeningValue>> restatedResult =
+            await _dbmService.GetRestatedOpenings(SharedScoringInputs.RestatedOpenings, asOfDate, null, ct);
+        if (restatedResult.IsFailure || restatedResult.Value is null)
+            return Result<IReadOnlyCollection<CompanyScoreDetail>>.Failure(
+                ErrorCodes.GenericError, "Failed to fetch the insurers' restated openings.");
+        Dictionary<ulong, List<RestatedOpeningValue>> restatedByCompany = GroupRestatedOpenings(restatedResult.Value);
+
         // 7. Score each company on the shared core (E6a)
         _logger?.LogInformation("Scoring {Count} companies...", dataByCompany.Count);
         DateTime now = DateTime.UtcNow;
@@ -479,6 +488,7 @@ public class ScoringService {
         int scored = 0;
         int failed = 0;
         int droppedFacts = 0;
+        var flaggedOpeningEntries = new List<string>();
         int logInterval = Math.Max(dataByCompany.Count / 10, 1);
 
         foreach ((ulong companyId, List<ScoringConceptValue> values) in dataByCompany) {
@@ -501,14 +511,17 @@ public class ScoringService {
             }
 
             int? sicCode = sicByCompany.TryGetValue(companyId, out int sic) ? sic : null;
+            restatedByCompany.TryGetValue(companyId, out List<RestatedOpeningValue>? restatedOpenings);
             InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
-                companyId, values, sicCode, pricePerShare, priceDate, sharesOutstanding, scoringDate, rates);
+                companyId, values, sicCode, pricePerShare, priceDate, sharesOutstanding, scoringDate, rates, restatedOpenings);
             if (core.IsFailure) {
                 failed++;
                 _logger?.LogWarning("Company {CompanyId} not scored ({ErrorCode}): {Error}", companyId, core.ErrorCode, core.ErrorMessage);
                 continue;
             }
             droppedFacts += core.Value!.Build.DroppedForeignCurrencyFacts;
+            foreach (DateOnly yearEnd in core.Value.Build.RestatedOpeningYears)
+                flaggedOpeningEntries.Add(companyId.ToString(CultureInfo.InvariantCulture) + " " + yearEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
             string cik = companyLookup.TryGetValue(companyId, out Company? company) ? company.Cik.ToString() : "0";
             companyNameLookup.TryGetValue(companyId, out string? companyName);
@@ -525,6 +538,8 @@ public class ScoringService {
         if (failed > 0)
             _logger?.LogWarning("{Failed} companies were not scored: the core rejected their input", failed);
         _logger?.LogInformation("Dropped {Dropped} facts in a currency other than their company's reporting currency", droppedFacts);
+        _logger?.LogInformation("LDTI flag (Q-35): {Count} insurer years with a restated opening, economic earnings not used: {Years}",
+            flaggedOpeningEntries.Count, string.Join(", ", flaggedOpeningEntries));
         _logger?.LogInformation("Finished scoring {Count} companies", results.Count);
         return Result<IReadOnlyCollection<CompanyScoreDetail>>.Success(results);
     }
@@ -568,9 +583,19 @@ public class ScoringService {
         Result<IFxRateSnapshot?> ratesResult = await ScoringFxRates.Load(_fxRates, scoringDate, _logger, ct);
         if (ratesResult.IsFailure)
             return Result<ScoringResult>.Failure(ratesResult);
+        // 6b. An insurer's restated openings, for the LDTI flag (Q-35); no fetch for other companies
+        IReadOnlyCollection<RestatedOpeningValue>? restatedOpenings = null;
+        if (FinancialGroupMap.ForSic(sicResult.Value?.SicCode) == InnoAndLogic.Scoring.Rules.Common.FinancialGroup.Insurer) {
+            Result<IReadOnlyCollection<RestatedOpeningValue>> restatedResult =
+                await _dbmService.GetRestatedOpenings(SharedScoringInputs.RestatedOpenings, null, companyId, ct);
+            if (restatedResult.IsFailure || restatedResult.Value is null)
+                return Result<ScoringResult>.Failure(ErrorCodes.GenericError, "Failed to fetch the insurer's restated openings.");
+            restatedOpenings = restatedResult.Value;
+        }
+
         InnoAndLogic.Scoring.Rules.Common.Result<CoreScore> core = ScoringCoreRunner.Score(
             companyId, dataResult.Value, sicResult.Value?.SicCode, pricePerShare, priceDate, sharesOutstanding,
-            scoringDate, ratesResult.Value);
+            scoringDate, ratesResult.Value, restatedOpenings);
         if (core.IsFailure)
             return Result<ScoringResult>.Failure(ErrorCodes.GenericError, $"Scoring failed ({core.ErrorCode}): {core.ErrorMessage}");
 
@@ -1293,6 +1318,19 @@ public class ScoringService {
             if (!snapshot.ContainsKey(concept) && latestTenK.TryGetValue(concept, out decimal value))
                 snapshot[concept] = value;
         }
+    }
+
+    /// <summary>The restated-openings fetch's rows per company.</summary>
+    private static Dictionary<ulong, List<RestatedOpeningValue>> GroupRestatedOpenings(IReadOnlyCollection<RestatedOpeningValue> values) {
+        var byCompany = new Dictionary<ulong, List<RestatedOpeningValue>>();
+        foreach (RestatedOpeningValue value in values) {
+            if (!byCompany.TryGetValue(value.CompanyId, out List<RestatedOpeningValue>? list)) {
+                list = new List<RestatedOpeningValue>();
+                byCompany[value.CompanyId] = list;
+            }
+            list.Add(value);
+        }
+        return byCompany;
     }
 
     internal static string[] Concat(string[] first, string[] second) {

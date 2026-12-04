@@ -1,3 +1,5 @@
+using Stocks.DataModels.Scoring;
+
 namespace Stocks.Persistence.Services.Scoring;
 
 /// <summary>
@@ -55,4 +57,16 @@ public static class SharedScoringInputs {
     /// <see cref="NewConceptNames"/> (the two don't overlap; a test checks it).
     /// </summary>
     public static readonly string[] ConceptNames = ScoringService.Concat(ScoringService.AllConceptNames, NewConceptNames);
+
+    /// <summary>The concepts the LDTI flag reads at each restated opening (Q-35): those that derive equity, and AOCI.</summary>
+    public static readonly string[] RestatedOpeningConceptNames =
+        ScoringService.Concat(ScoringService.EquityGroupConcepts, [ScoringCoreAdapter.AociConcept]);
+
+    /// <summary>
+    /// The restated-openings fetch for the LDTI flag (Q-35): the insurers, the scoring fetch's 10-K dates and limit, and
+    /// the core's opening window.
+    /// </summary>
+    public static readonly RestatedOpeningsRequest RestatedOpenings = new(
+        FinancialGroupMap.InsurerSics, ConceptNames, RestatedOpeningConceptNames, AnnualReportLimit,
+        ScoringCoreRunner.AggregationRules.OpeningMinDays, ScoringCoreRunner.AggregationRules.OpeningMaxDays);
 }

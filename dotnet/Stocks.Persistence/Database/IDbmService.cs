@@ -95,6 +95,11 @@ public interface IDbmService {
     // The same, with a configurable 10-K limit (the shared scoring core reads 6, SharedScoringInputs.AnnualReportLimit)
     Task<Result<IReadOnlyCollection<BatchScoringConceptValue>>> GetAllScoringDataPointsAsOf(
         string[] conceptNames, int yearLimit, DateOnly asOfDate, CancellationToken ct);
+
+    // The opening balance-sheet facts as each 10-K restates them (Q-35): all companies of the request's SIC codes,
+    // or one; with an as-of date, only filings accepted by that date
+    Task<Result<IReadOnlyCollection<RestatedOpeningValue>>> GetRestatedOpenings(
+        RestatedOpeningsRequest request, DateOnly? asOfDate, ulong? companyId, CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllLatestPrices(CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetAllPricesNearDate(DateOnly targetDate, CancellationToken ct);
     Task<Result<IReadOnlyCollection<LatestPrice>>> GetPricesNearDateForTickers(

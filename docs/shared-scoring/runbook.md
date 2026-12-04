@@ -83,7 +83,8 @@ Kept under `snapshots/` (git-ignored; don't delete):
 
 | File | What it is |
 |---|---|
-| `snapshots/shared/6b6042b-core130-value.csv`, `-moat.csv` | The adopted state on the 2026-11-22 load (core v1.3.0: Q-32 and Q-33): the baseline for the next change; the live tables equal it |
+| `snapshots/shared/b8407d2-data1204-value.csv`, `-moat.csv` | The adopted state on the 2026-12-04 load (core v1.3.0 and the LDTI flag, Q-35): the baseline for the next change; the live tables equal it |
+| `snapshots/shared/6b6042b-core130-value.csv`, `-moat.csv` | Core v1.3.0 on the 2026-11-22 load, before the LDTI flag |
 | `snapshots/shared/843debe-e12-value.csv`, `-moat.csv` | The state before v1.3.0 (core v1.2.0, E12's columns) |
 | `snapshots/m15q28/live-value.csv`, `live-v5-decided.csv` | The prototype's expected line (ordinary rows, and the financial groups' V5 scores) |
 | `snapshots/m15q28/e7a/live-moat.csv` | The prototype's moat pass |
@@ -96,3 +97,4 @@ Against the prototype's line, the v1.2.0 state (`843debe-e12`) differs only by t
 - **The Portfolio Advisor names checks "Check N":** the same; legacy rows can't use the core's check catalog.
 - **A non-USD filer has N/A price checks and an FX flag:** no rate within 7 days of its month-end target; fetch the rates (section 3) and rescore.
 - **Scores changed after an unrelated data reload:** compare a snapshot with `snapshots/shared/` (5.2) and look for the cause in the flipped checks before rebuilding the backtest dates.
+- **Backtest dates moved after a price refresh with the same figures:** Stooq back-adjusts its whole history for dividends and splits, so a refresh lowers past closes. A company just above its max price on a past date can fall just below it and pass checks 6 and 7 (2026-12-04: 9 companies joined 16/16 on some dates this way; BCC's 2025-10-31 close went 69.67 → 69.43 against a max price of 69.59). It also means the backtest's past prices already include later dividends, a small bias in its favour. Compare backtests on the same prices (rerun the older constituents through `btsim.py` on the current database) before reading a change as the rules'.

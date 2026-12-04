@@ -9,8 +9,13 @@ namespace Stocks.EDGARScraper.Tests.Scoring;
 
 /// <summary>A reader with fixed rates into USD for the scoring services' tests; counts its loads and can fail.</summary>
 internal sealed class FakeFxRateReader : IFxRateReader {
-    /// <summary>The date every fake rate carries.</summary>
-    public static readonly DateOnly RateDate = new(2026, 10, 30);
+    /// <summary>
+    /// The date every fake rate carries: the month end before today, the target of a score computed today (W-7), so
+    /// the rate is within the lag whatever day the tests run. A fixed date expired once the calendar moved on.
+    /// </summary>
+    public static readonly DateOnly RateDate = PreviousMonthEnd(DateOnly.FromDateTime(DateTime.UtcNow));
+
+    private static DateOnly PreviousMonthEnd(DateOnly date) => new DateOnly(date.Year, date.Month, 1).AddDays(-1);
 
     private readonly Dictionary<string, decimal> _toUsd;
     private readonly bool _fails;
